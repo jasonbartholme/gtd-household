@@ -58,6 +58,9 @@
                             {% if action.project %}
                                 <small class="d-block text-muted">Project: <a href="{{ url_for('project_detail', id=action.project.id) }}">{{ action.project.name }}</a></small>
                             {% endif %}
+                            {% if action.url %}
+                                <small class="d-block"><a href="{{ action.url }}" target="_blank" class="text-info text-decoration-none" style="word-break: break-all;">🔗 {{ action.url_title or 'Reference Link' }}</a></small>
+                            {% endif %}
                             {% if action.description %}
                                 <p class="mb-1 small text-muted">{{ action.description|truncate(100) }}</p>
                             {% endif %}

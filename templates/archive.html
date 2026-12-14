@@ -30,6 +30,11 @@
                 <h5 class="mb-1">{{ action.title }}</h5>
                 <small class="text-muted">Completed: {{ action.completed_at.strftime('%Y-%m-%d') if action.completed_at else 'N/A' }}</small>
             </div>
+            {% if action.url %}
+            <div class="mb-1">
+                <a href="{{ action.url }}" target="_blank" class="small text-info text-decoration-none" style="word-break: break-all;">🔗 {{ action.url_title or 'Reference Link' }}</a>
+            </div>
+            {% endif %}
             <p class="mb-1">{{ action.description or 'No description.' }}</p>
             {% if action.project %}
             <small class="text-muted">Project: <a href="{{ url_for('project_detail', id=action.project.id) }}">{{ action.project.name }}</a></small>

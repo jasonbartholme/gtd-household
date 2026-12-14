@@ -12,6 +12,9 @@ from PIL import Image
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from pywebpush import webpush, WebPushException
+import requests
+from urllib.parse import urlparse
+from bs4 import BeautifulSoup
 
 load_dotenv()
 
@@ -325,6 +328,9 @@ class ActionItem(db.Model):
     lat = db.Column(db.Float, nullable=True)
     lng = db.Column(db.Float, nullable=True)
 
+    url = db.Column(db.String(2048), nullable=True)
+    url_title = db.Column(db.String(500), nullable=True)
+
     owner = db.relationship('User', foreign_keys=[owner_user_id], backref='owned_actions')
     blocked_by_task = db.relationship('ActionItem', remote_side=[id], foreign_keys=[blocked_by_task_id])
     assets = db.relationship('Asset', secondary=action_asset, backref=db.backref('actions', lazy=True))
@@ -494,6 +500,44 @@ def log_activity(user_id, action_type, description):
     if user_id:
         db.session.add(ActivityLog(user_id=user_id, action_type=action_type, description=description))
         db.session.commit()
+
+def fetch_url_metadata(url):
+    """
+    Fetches page title and meta description from a URL.
+    Returns a dict with 'title' and 'description' keys.
+    """
+    try:
+        # Set timeout and user-agent to avoid being blocked
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+        response = requests.get(url, timeout=5, headers=headers)
+        response.raise_for_status()
+        
+        soup = BeautifulSoup(response.content, 'html.parser')
+        
+        # Get title
+        title = None
+        if soup.title:
+            title = soup.title.string
+        elif soup.find('meta', property='og:title'):
+            title = soup.find('meta', property='og:title').get('content')
+        
+        # Get description
+        description = None
+        meta_desc = soup.find('meta', attrs={'name': 'description'})
+        if meta_desc:
+            description = meta_desc.get('content')
+        elif soup.find('meta', property='og:description'):
+            description = soup.find('meta', property='og:description').get('content')
+        
+        return {
+            'title': title.strip() if title else None,
+            'description': description.strip() if description else None
+        }
+    except Exception as e:
+        # Return empty dict if fetch fails
+        return {'title': None, 'description': None}
 
 def humanize_time(dt, past_tense='{} ago', future_tense='in {}'):
     """
@@ -1552,6 +1596,120 @@ def process_inbox(item_id):
         flash(f"Processed '{inbox_item.title}'.", "success")
         # Default "Save and Close" behavior
         return redirect(url_for('inbox'))
+
+@app.route('/save-url')
+def save_url():
+    """
+    Landing page for saving URLs from mobile browser share sheet.
+    Accepts URL as query parameter and displays form in modal.
+    """
+    hid = session.get('household_id')
+    if not hid:
+        return redirect(url_for('login'))
+    
+    url = request.args.get('url', '').strip()
+    
+    metadata = {}
+    if url:
+        # Validate URL
+        try:
+            parsed = urlparse(url)
+            if not parsed.scheme:
+                url = 'https://' + url
+            metadata = fetch_url_metadata(url)
+        except:
+            metadata = {'title': None, 'description': None}
+    
+    # Get projects for the dropdown
+    projects = Project.query.filter_by(household_id=hid, is_deleted=False, status='active').order_by(Project.name).all()
+    
+    return render_template('save_url.html', 
+                          url=url,
+                          url_title=metadata.get('title'),
+                          url_description=metadata.get('description'),
+                          projects=projects)
+
+@app.route('/action/add-from-url', methods=['POST'])
+def add_action_from_url():
+    """
+    Creates an action item from a saved URL.
+    Returns JSON response for modal feedback.
+    """
+    hid = session.get('household_id')
+    if not hid:
+        return jsonify({'success': False, 'message': 'Not authenticated'}), 401
+    
+    url = request.json.get('url', '').strip()
+    if not url:
+        return jsonify({'success': False, 'message': 'URL is required'}), 400
+    
+    # Validate and normalize URL
+    try:
+        parsed = urlparse(url)
+        if not parsed.scheme:
+            url = 'https://' + url
+        # Simple validation
+        if len(url) > 2048:
+            return jsonify({'success': False, 'message': 'URL is too long'}), 400
+    except:
+        return jsonify({'success': False, 'message': 'Invalid URL'}), 400
+    
+    title = request.json.get('title', '').strip()
+    if not title:
+        return jsonify({'success': False, 'message': 'Task title is required'}), 400
+    
+    description = request.json.get('description', '').strip() or None
+    project_id = request.json.get('project_id')
+    project_id = int(project_id) if project_id else None
+    
+    # Validate project if provided
+    if project_id:
+        project = Project.query.get(project_id)
+        if not project or project.household_id != hid or project.is_deleted:
+            return jsonify({'success': False, 'message': 'Invalid project'}), 400
+        phase_id = get_default_project_phase(project_id).id if get_default_project_phase(project_id) else None
+        status = 'ready'
+    else:
+        phase_id = None
+        status = 'icebox'
+    
+    # Determine sort order
+    sort_order = 0
+    if project_id:
+        highest = ActionItem.query.filter_by(project_id=project_id, phase_id=phase_id).order_by(ActionItem.sort_order.desc()).first() if phase_id else ActionItem.query.filter_by(project_id=project_id).order_by(ActionItem.sort_order.desc()).first()
+        sort_order = (highest.sort_order + 1) if highest else 0
+    
+    # Create action item
+    action = ActionItem(
+        household_id=hid,
+        title=title,
+        description=description,
+        url=url,
+        url_title=request.json.get('url_title') or None,
+        status=status,
+        project_id=project_id,
+        phase_id=phase_id,
+        owner_user_id=session.get('user_id'),
+        item_type='task',
+        sort_order=sort_order
+    )
+    
+    db.session.add(action)
+    db.session.commit()
+    
+    # Log activity
+    log_activity(session.get('user_id'), 'create_action_from_url', f"Created task from URL: {url}")
+    
+    # Send push notification to collaborators
+    for collaborator in action.collaborators:
+        if collaborator.id != session.get('user_id'):
+            send_push_to_user(collaborator.id, 'New task assigned', action.title, url=f"/action/{action.id}/edit")
+    
+    return jsonify({
+        'success': True,
+        'message': f"Task '{action.title}' created!",
+        'action_id': action.id
+    }), 201
 
 @app.route('/action/add', methods=['POST'])
 def add_action():

@@ -34,6 +34,22 @@
                     <textarea class="form-control" id="description" name="description" rows="4">{{ action.description or '' }}</textarea>
                 </div>
 
+                {% if action.url %}
+                <div class="mb-3">
+                    <label class="form-label">Reference URL</label>
+                    <div class="card bg-dark border-secondary">
+                        <div class="card-body p-3">
+                            <a href="{{ action.url }}" target="_blank" class="text-info text-decoration-none" style="word-break: break-all;">
+                                🔗 {{ action.url_title or action.url }}
+                            </a>
+                            {% if action.url_title %}
+                            <div class="small text-muted mt-1" style="word-break: break-word;">{{ action.url }}</div>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+                {% endif %}
+
                 <div id="blocked-fields" {% if action.status != 'blocked' %}hidden{% endif %}>
                     <div class="mb-3">
                         <label for="blocked_reason" class="form-label">Blocker reason</label>
