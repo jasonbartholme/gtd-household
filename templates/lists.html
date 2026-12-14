@@ -1,7 +1,40 @@
 {% extends "base.html" %}
     {% block content %}
+    <style>
+        .lists-card {
+            background: #3b4148;
+            border: 1px solid #7b8794;
+        }
+        .lists-card .card-body {
+            padding: 1.5rem;
+        }
+        .lists-card .card-title {
+            font-size: 1.35rem;
+        }
+        .lists-card .list-description {
+            color: #f1f3f5;
+            font-size: 1rem;
+        }
+        .lists-card .list-location {
+            color: #ffe066;
+            font-size: 1rem;
+        }
+        .lists-card .list-owner,
+        .lists-card .list-tag {
+            color: #e9ecef;
+        }
+        .lists-card .list-tag {
+            border-color: #adb5bd;
+        }
+        .lists-card .list-count {
+            background: #17a2b8;
+            color: #fff;
+            font-size: 0.9rem;
+        }
+    </style>
+
     <div class="d-flex justify-content-between align-items-center mb-4">
-        <h1>Household Lists</h1>
+        <h1>Lists</h1>
         <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#createListModal">+ Create List</button>
     </div>
     {% include '_page_intro.html' %}
@@ -34,26 +67,26 @@
     <div class="row g-3">
         {% for list in lists %}
         <div class="col-md-4">
-            <div class="card bg-dark border-secondary shadow-sm h-100 card-hover">
+            <div class="card lists-card shadow-sm h-100 card-hover">
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-start mb-2">
                         <h5 class="card-title text-light mb-0"><a href="{{ url_for('view_list', id=list.id) }}" class="text-decoration-none text-info">{{ list.name }}</a></h5>
-                        <span class="badge bg-secondary-subtle text-secondary small">{{ list.items|rejectattr('is_deleted')|list|length }} items</span>
+                        <span class="badge list-count">{{ list.items|rejectattr('is_deleted')|list|length }} items</span>
                     </div>
                     {% if list.location_context %}
-                        <p class="text-warning small mb-2"><i class="bi bi-geo-alt"></i> {{ list.location_context }}</p>
+                        <p class="list-location mb-2"><i class="bi bi-geo-alt"></i> {{ list.location_context }}</p>
                     {% endif %}
-                    <p class="text-muted small mb-3">{{ list.description[:100] if list.description else 'No description.' }}</p>
+                    <p class="list-description mb-3">{{ list.description[:100] if list.description else 'No description.' }}</p>
                     
                     <div class="d-flex justify-content-between align-items-center mt-auto">
                         <div>
                             {% if list.tags %}
                                 {% for tag in list.tags.split(',') %}
-                                    <span class="badge border border-secondary text-muted small">{{ tag.strip() }}</span>
+                                    <span class="badge border list-tag">{{ tag.strip() }}</span>
                                 {% endfor %}
                             {% endif %}
                         </div>
-                        <small class="text-muted">By: {{ list.owner.name }}</small>
+                        <small class="list-owner">By: {{ list.owner.name }}</small>
                     </div>
                 </div>
             </div>
