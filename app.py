@@ -14,7 +14,6 @@ from dotenv import load_dotenv
 from pywebpush import webpush, WebPushException
 import requests
 from urllib.parse import urlparse
-from bs4 import BeautifulSoup
 
 load_dotenv()
 
@@ -505,7 +504,14 @@ def fetch_url_metadata(url):
     """
     Fetches page title and meta description from a URL.
     Returns a dict with 'title' and 'description' keys.
+    Returns empty dict if beautifulsoup4 is not installed or fetch fails.
     """
+    try:
+        from bs4 import BeautifulSoup
+    except ImportError:
+        # BeautifulSoup not installed, return empty metadata
+        return {'title': None, 'description': None}
+    
     try:
         # Set timeout and user-agent to avoid being blocked
         headers = {
