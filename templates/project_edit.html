@@ -34,7 +34,7 @@
                 <div class="mb-3">
                     <label for="image" class="form-label">Upload Image</label>
                     <input type="file" class="form-control" id="image" name="image" accept="image/*">
-                    <input type="text" class="form-control mt-2" id="image_description" name="image_description" placeholder="Image description (required if uploading)" required>
+                    <input type="text" class="form-control mt-2" id="image_description" name="image_description" placeholder="Image description (required if uploading)">
                 </div>
 
                 <div class="mb-3">
@@ -91,6 +91,14 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    const imageInput = document.getElementById('image');
+    const imageDescription = document.getElementById('image_description');
+    const syncImageDescriptionRequirement = function () {
+        imageDescription.required = Boolean(imageInput.files.length);
+    };
+    imageInput.addEventListener('change', syncImageDescriptionRequirement);
+    syncImageDescriptionRequirement();
+
     initImpactEffortWidget(
         document.getElementById('ieMatrix'),
         document.getElementById('ieDot'),

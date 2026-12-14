@@ -1236,6 +1236,12 @@ def edit_project(id):
         return redirect(url_for('manage_projects'))
 
     if request.method == 'POST':
+        file = request.files.get('image')
+        image_description = (request.form.get('image_description') or '').strip()
+        if file and file.filename and not image_description:
+            flash('Add an image description before uploading an image.', 'danger')
+            return redirect(url_for('edit_project', id=id))
+
         project.name = request.form.get('name')
         project.description = request.form.get('description')
         project.notes = request.form.get('notes')
@@ -1251,7 +1257,6 @@ def edit_project(id):
         project.supplies = Supply.query.filter(Supply.id.in_(supply_ids)).all() if supply_ids else []
 
         # Handle uploaded image (optional). Require description if uploading an image.
-        file = request.files.get('image')
         if file and file.filename:
             filename = secure_filename(file.filename)
             ext = filename.rsplit('.', 1)[-1].lower() if '.' in filename else ''
@@ -1278,7 +1283,7 @@ def edit_project(id):
                     # Don't fail the whole request on thumbnailing, just log
                     print('Thumbnail generation failed:', e)
 
-                db.session.add(ImageAttachment(household_id=session.get('household_id'), filename=unique_name, project_id=project.id, caption=request.form.get('image_description')))
+                db.session.add(ImageAttachment(household_id=session.get('household_id'), filename=unique_name, project_id=project.id, caption=image_description))
 
         db.session.commit()
         log_activity(session.get('user_id'), 'edit_project', f"Updated project: {project.name}")
