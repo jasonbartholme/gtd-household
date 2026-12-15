@@ -3219,9 +3219,10 @@ def get_export_data():
         data[table.name] = table_data
     return data
 
+with app.app_context():
+    setup_db()
+
 if __name__ == '__main__':
-    with app.app_context():
-        setup_db()
     scheduler.init_app(app)
     # Add the new daily backup job to the scheduler
     scheduler.add_job(id='DailyBackupJob', func=daily_backup_job, trigger='cron', hour=2) # Runs at 2 AM
