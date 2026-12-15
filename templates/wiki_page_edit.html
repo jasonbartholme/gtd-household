@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="mb-0">{{ 'Edit Wiki Page' if page else 'New Wiki Page' }}</h1>
+        <a href="{{ url_for('wiki_index') }}" class="btn btn-sm btn-outline-secondary">Back to Wiki</a>
+    </div>
+
+    <div class="card border-secondary">
+        <div class="card-body">
+            <form method="POST" action="{{ url_for('wiki_page_edit', id=page.id) if page else url_for('wiki_page_new') }}" enctype="multipart/form-data">
+                <div class="mb-3">
+                    <label for="title" class="form-label">Title</label>
+                    <input type="text" id="title" name="title" class="form-control" value="{{ page.title if page else '' }}" required>
+                </div>
+                <div class="mb-3">
+                    <label for="category" class="form-label">Category (Optional)</label>
+                    <input type="text" id="category" name="category" class="form-control" value="{{ page.category if page else '' }}" placeholder="For example: Cars, Appliances, Maintenance">
+                </div>
+                <div class="mb-3">
+                    <label for="content" class="form-label">Content</label>
+                    <textarea id="content" name="content" class="form-control" rows="16">{{ page.content if page else '' }}</textarea>
+                </div>
+                <div class="mb-3">
+                    <label for="images" class="form-label">Photos</label>
+                    <input type="file" id="images" name="images" class="form-control" accept="image/*" multiple>
+                </div>
+                <div class="mb-3">
+                    <label for="image_description" class="form-label">Photo Description</label>
+                    <input type="text" id="image_description" name="image_description" class="form-control" placeholder="Required when uploading photos">
+                </div>
+
+                {% if page and page.images %}
+                <div class="mb-4">
+                    <label class="form-label">Current Photos</label>
+                    <div class="d-flex flex-wrap gap-3">
+                        {% for image in page.images %}
+                        <div class="border border-secondary rounded p-2">
+                            <img src="{{ url_for('static', filename='uploads/thumbs/' ~ image.filename) }}" alt="{{ image.caption or page.title }}" style="width: 180px; height: 140px; object-fit: cover;" class="rounded d-block mb-2">
+                            {% if image.caption %}<div class="small text-muted mb-2">{{ image.caption }}</div>{% endif %}
+                            <form method="POST" action="{{ url_for('wiki_page_image_delete', page_id=page.id, image_id=image.id) }}" class="confirm-delete">
+                                <button type="submit" class="btn btn-sm btn-outline-danger">Delete Photo</button>
+                            </form>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endif %}
+
+                <div class="d-flex justify-content-end">
+                    <button type="submit" class="btn btn-primary">{{ 'Save Changes' if page else 'Create Page' }}</button>
+                </div>
+            </form>
+            {% if page %}
+            <form method="POST" action="{{ url_for('wiki_page_delete', id=page.id) }}" class="confirm-delete mt-3">
+                <button type="submit" class="btn btn-outline-danger">Delete Page</button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const imageInput = document.getElementById('images');
+    const imageDescription = document.getElementById('image_description');
+    const syncRequirement = function () {
+        imageDescription.required = Boolean(imageInput.files.length);
+    };
+    imageInput.addEventListener('change', syncRequirement);
+    syncRequirement();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-start gap-3 mb-4">
+        <div>
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb mb-2">
+                    <li class="breadcrumb-item"><a href="{{ url_for('wiki_index') }}">Wiki</a></li>
+                    <li class="breadcrumb-item active">{{ page.category or 'General' }}</li>
+                </ol>
+            </nav>
+            <h1 class="mb-1">{{ page.title }}</h1>
+            <div class="text-muted small">
+                <i class="bi bi-pencil-square"></i> Standalone Wiki page
+                · Updated {{ page.updated_at|humanize }}
+            </div>
+        </div>
+        <div class="d-flex gap-2">
+            <a href="{{ url_for('wiki_page_edit', id=page.id) }}" class="btn btn-sm btn-outline-secondary">Edit Page</a>
+            <form method="POST" action="{{ url_for('wiki_page_delete', id=page.id) }}" class="confirm-delete">
+                <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+            </form>
+        </div>
+    </div>
+
+    {% if page.images %}
+    <section class="mb-4">
+        <h2 class="h5 mb-3">Photos</h2>
+        <div class="row g-3">
+            {% for image in page.images %}
+            <div class="col-6 col-md-4 col-lg-3">
+                <a href="{{ url_for('static', filename='uploads/' ~ image.filename) }}" target="_blank" class="text-decoration-none">
+                    <img src="{{ url_for('static', filename='uploads/thumbs/' ~ image.filename) }}" alt="{{ image.caption or page.title }}" class="w-100 rounded border border-secondary" style="height: 180px; object-fit: cover;">
+                    {% if image.caption %}<div class="small text-muted mt-2">{{ image.caption }}</div>{% endif %}
+                </a>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+
+    <section class="card border-secondary">
+        <div class="card-body">
+            {% if page.content %}
+            <div style="white-space: pre-wrap;">{{ page.content }}</div>
+            {% else %}
+            <p class="text-muted mb-0">This page has no content yet.</p>
+            {% endif %}
+        </div>
+    </section>
+</div>
+{% endblock %}

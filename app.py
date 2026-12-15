@@ -9,6 +9,7 @@ from werkzeug.utils import secure_filename
 from uuid import uuid4
 import re
 from PIL import Image
+from sqlalchemy import or_
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from pywebpush import webpush, WebPushException
@@ -227,6 +228,8 @@ class Project(db.Model):
     name = db.Column(db.String(200), nullable=False)
     description = db.Column(db.Text, nullable=True)
     notes = db.Column(db.Text, nullable=True)
+    wiki_enabled = db.Column(db.Boolean, default=False)
+    wiki_category = db.Column(db.String(100), nullable=True)
     status = db.Column(db.String(50), default='active') # active, completed
     estimated_cost = db.Column(db.Float, nullable=True)
     due_date = db.Column(db.DateTime, nullable=True)
@@ -426,6 +429,29 @@ class ImageAttachment(db.Model):
     filename = db.Column(db.String(255), nullable=False)
     project_id = db.Column(db.Integer, db.ForeignKey('project.id'), nullable=True)
     action_item_id = db.Column(db.Integer, db.ForeignKey('action_item.id'), nullable=True)
+    caption = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=get_local_now)
+
+
+class WikiPage(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    title = db.Column(db.String(200), nullable=False)
+    category = db.Column(db.String(100), nullable=True)
+    content = db.Column(db.Text, nullable=True)
+    is_deleted = db.Column(db.Boolean, default=False)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=get_local_now)
+    updated_at = db.Column(db.DateTime, default=get_local_now, onupdate=get_local_now)
+
+    images = db.relationship('WikiPageImage', backref='wiki_page', lazy=True, cascade='all, delete-orphan')
+
+
+class WikiPageImage(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    wiki_page_id = db.Column(db.Integer, db.ForeignKey('wiki_page.id'), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
     caption = db.Column(db.String(255), nullable=True)
     created_at = db.Column(db.DateTime, default=get_local_now)
 
@@ -635,6 +661,10 @@ def inject_global_data():
         'review': 'Review',
         'icebox_view': 'Icebox',
         'manage_projects': 'Projects',
+        'wiki_index': 'Wiki',
+        'wiki_page_new': 'New Wiki Page',
+        'wiki_page_detail': 'Wiki Page',
+        'wiki_page_edit': 'Edit Wiki Page',
         'manage_lists': 'Lists',
         'manage_expenses': 'Expenses',
         'someday_view': 'Someday/Maybe',
@@ -660,6 +690,7 @@ def inject_global_data():
         'icebox_view': ('Clarify Before You Commit', 'These items have been considered but are not active yet. Move only the work you are ready to make actionable onto the board.'),
         'someday_view': ('Keep Possibilities Without Pressure', 'Store ideas you may want to pursue later. Review them regularly, but keep them out of your active commitments until the time is right.'),
         'manage_projects': ('Track Desired Outcomes', 'A project is any outcome that needs more than one action. Keep its next physical action on the board so the project keeps moving.'),
+        'wiki_index': ('Keep and Find Household Knowledge', 'Turn eligible projects into reusable procedures, guides, and reference notes for everyone in the household.'),
         'manage_lists': ('Organize Reference and Checklists', 'Use lists for reusable information and collections that do not need to compete with your next actions.'),
         'manage_expenses': ('Record Household Spending', 'Capture expenses with their related project so planning reflects the full cost of your commitments.'),
         'assets': ('Maintain What You Own', 'Keep useful details about household assets here, then turn maintenance needs into clear next actions when they arise.'),
@@ -695,6 +726,7 @@ def inject_global_data():
         },
         'Management': {
             'manage_projects': 'Projects',
+            'wiki_index': 'Wiki',
             'manage_lists': 'Lists',
             'manage_expenses': 'Expenses',
             'assets': 'Assets',
@@ -859,6 +891,11 @@ def run_migrations():
 
     db.session.rollback()
     with db.session.begin():
+        if 'wiki_page' not in all_tables:
+            print("Creating Wiki tables...")
+            WikiPage.__table__.create(db.engine)
+            WikiPageImage.__table__.create(db.engine)
+
         if 'default_task_context' not in household_columns:
             db.session.execute(text("ALTER TABLE household ADD COLUMN default_task_context VARCHAR(100) DEFAULT 'General'"))
         if 'default_task_time_estimate' not in household_columns:
@@ -917,6 +954,11 @@ def run_migrations():
             print("Adding 'updated_at' column to 'project' table...")
             db.session.execute(text('ALTER TABLE project ADD COLUMN updated_at DATETIME'))
             db.session.execute(text('UPDATE project SET updated_at = created_at WHERE updated_at IS NULL'))
+
+        if 'wiki_enabled' not in project_columns:
+            print("Adding Wiki fields to 'project' table...")
+            db.session.execute(text('ALTER TABLE project ADD COLUMN wiki_enabled BOOLEAN DEFAULT 0'))
+            db.session.execute(text('ALTER TABLE project ADD COLUMN wiki_category VARCHAR(100)'))
 
         for project in Project.query.all():
             if not ProjectPhase.query.filter_by(project_id=project.id, is_deleted=False).first():
@@ -1138,6 +1180,262 @@ def manage_projects():
 
     return render_template('projects.html', projects_data=projects_data, current_sort=sort_by)
 
+@app.route('/wiki')
+def wiki_index():
+    hid = session.get('household_id')
+    q = request.args.get('q', '').strip()
+    category = request.args.get('category', '').strip()
+
+    projects = Project.query.filter_by(
+        household_id=hid,
+        wiki_enabled=True,
+        is_deleted=False
+    )
+    if q:
+        term = f'%{q}%'
+        projects = projects.join(Asset, Project.asset_id == Asset.id, isouter=True).filter(
+            or_(
+                Project.name.ilike(term),
+                Project.description.ilike(term),
+                Project.notes.ilike(term),
+                Project.wiki_category.ilike(term),
+                Asset.name.ilike(term)
+            )
+        )
+
+    wiki_projects = projects.order_by(Project.updated_at.desc(), Project.name.asc()).all()
+    wiki_pages = WikiPage.query.filter_by(household_id=hid, is_deleted=False)
+    if q:
+        term = f'%{q}%'
+        wiki_pages = wiki_pages.filter(
+            or_(
+                WikiPage.title.ilike(term),
+                WikiPage.category.ilike(term),
+                WikiPage.content.ilike(term)
+            )
+        )
+    wiki_pages = wiki_pages.order_by(WikiPage.updated_at.desc(), WikiPage.title.asc()).all()
+
+    def project_category(project):
+        if project.wiki_category:
+            return project.wiki_category
+        if project.asset and project.asset.category:
+            return project.asset.category
+        return 'General'
+
+    categories = {}
+    for project in wiki_projects:
+        name = project_category(project)
+        categories[name] = categories.get(name, 0) + 1
+    for page in wiki_pages:
+        name = page.category or 'General'
+        categories[name] = categories.get(name, 0) + 1
+
+    if category:
+        wiki_projects = [project for project in wiki_projects if project_category(project) == category]
+        wiki_pages = [page for page in wiki_pages if (page.category or 'General') == category]
+
+    return render_template(
+        'wiki.html',
+        projects=wiki_projects,
+        wiki_pages=wiki_pages,
+        categories=sorted(categories.items(), key=lambda item: item[0].lower()),
+        selected_category=category,
+        q=q
+    )
+
+@app.route('/wiki/pages/new', methods=['GET', 'POST'])
+def wiki_page_new():
+    hid = session.get('household_id')
+    if request.method == 'POST':
+        title = (request.form.get('title') or '').strip()
+        if not title:
+            flash("A Wiki page title is required.", "danger")
+            return redirect(url_for('wiki_page_new'))
+
+        page = WikiPage(
+            household_id=hid,
+            title=title,
+            category=(request.form.get('category') or '').strip() or None,
+            content=request.form.get('content')
+        )
+        db.session.add(page)
+        db.session.flush()
+
+        image_description = (request.form.get('image_description') or '').strip()
+        files = request.files.getlist('images')
+        if files and any(file.filename for file in files) and not image_description:
+            db.session.rollback()
+            flash("Add an image description before uploading images.", "danger")
+            return redirect(url_for('wiki_page_new'))
+
+        for file in files:
+            if not file.filename:
+                continue
+            ext = secure_filename(file.filename).rsplit('.', 1)[-1].lower() if '.' in secure_filename(file.filename) else ''
+            if ext not in {'png', 'jpg', 'jpeg', 'gif', 'webp'}:
+                continue
+            os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+            unique_name = f"wiki_{page.id}_{uuid4().hex}.{ext}"
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], unique_name)
+            file.save(filepath)
+            try:
+                thumb_dir = os.path.join(app.config['UPLOAD_FOLDER'], 'thumbs')
+                os.makedirs(thumb_dir, exist_ok=True)
+                with Image.open(filepath) as im:
+                    im = im.convert('RGB')
+                    im.thumbnail((400, 400))
+                    im.save(os.path.join(thumb_dir, unique_name), format='JPEG', quality=85)
+            except Exception as error:
+                print('Wiki thumbnail generation failed:', error)
+            db.session.add(WikiPageImage(
+                household_id=hid,
+                wiki_page_id=page.id,
+                filename=unique_name,
+                caption=image_description
+            ))
+
+        db.session.commit()
+        flash(f"Wiki page '{page.title}' created.", "success")
+        return redirect(url_for('wiki_page_detail', id=page.id))
+
+    return render_template('wiki_page_edit.html', page=None)
+
+@app.route('/wiki/pages/<int:id>', methods=['GET'])
+def wiki_page_detail(id):
+    page = db.session.get(WikiPage, id)
+    if not page or page.household_id != session.get('household_id') or page.is_deleted:
+        flash("Wiki page not found.", "danger")
+        return redirect(url_for('wiki_index'))
+    return render_template('wiki_page_detail.html', page=page)
+
+@app.route('/wiki/pages/<int:id>/edit', methods=['GET', 'POST'])
+def wiki_page_edit(id):
+    page = db.session.get(WikiPage, id)
+    if not page or page.household_id != session.get('household_id') or page.is_deleted:
+        flash("Wiki page not found.", "danger")
+        return redirect(url_for('wiki_index'))
+
+    if request.method == 'POST':
+        title = (request.form.get('title') or '').strip()
+        if not title:
+            flash("A Wiki page title is required.", "danger")
+            return redirect(url_for('wiki_page_edit', id=id))
+
+        page.title = title
+        page.category = (request.form.get('category') or '').strip() or None
+        page.content = request.form.get('content')
+
+        image_description = (request.form.get('image_description') or '').strip()
+        files = request.files.getlist('images')
+        if files and any(file.filename for file in files) and not image_description:
+            db.session.rollback()
+            flash("Add an image description before uploading images.", "danger")
+            return redirect(url_for('wiki_page_edit', id=id))
+
+        for file in files:
+            if not file.filename:
+                continue
+            ext = secure_filename(file.filename).rsplit('.', 1)[-1].lower() if '.' in secure_filename(file.filename) else ''
+            if ext not in {'png', 'jpg', 'jpeg', 'gif', 'webp'}:
+                continue
+            os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+            unique_name = f"wiki_{page.id}_{uuid4().hex}.{ext}"
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], unique_name)
+            file.save(filepath)
+            try:
+                thumb_dir = os.path.join(app.config['UPLOAD_FOLDER'], 'thumbs')
+                os.makedirs(thumb_dir, exist_ok=True)
+                with Image.open(filepath) as im:
+                    im = im.convert('RGB')
+                    im.thumbnail((400, 400))
+                    im.save(os.path.join(thumb_dir, unique_name), format='JPEG', quality=85)
+            except Exception as error:
+                print('Wiki thumbnail generation failed:', error)
+            db.session.add(WikiPageImage(
+                household_id=session.get('household_id'),
+                wiki_page_id=page.id,
+                filename=unique_name,
+                caption=image_description
+            ))
+
+        db.session.commit()
+        flash(f"Wiki page '{page.title}' updated.", "success")
+        return redirect(url_for('wiki_page_detail', id=page.id))
+
+    return render_template('wiki_page_edit.html', page=page)
+
+@app.route('/wiki/pages/<int:id>/delete', methods=['POST'])
+def wiki_page_delete(id):
+    page = db.session.get(WikiPage, id)
+    if not page or page.household_id != session.get('household_id'):
+        flash("Wiki page not found.", "danger")
+        return redirect(url_for('wiki_index'))
+    page.is_deleted = True
+    page.deleted_at = get_local_now()
+    db.session.commit()
+    flash(f"Wiki page '{page.title}' deleted.", "success")
+    return redirect(url_for('wiki_index'))
+
+@app.route('/wiki/pages/<int:page_id>/images/<int:image_id>/delete', methods=['POST'])
+def wiki_page_image_delete(page_id, image_id):
+    page = db.session.get(WikiPage, page_id)
+    image = db.session.get(WikiPageImage, image_id)
+    if not page or not image or page.household_id != session.get('household_id') or image.wiki_page_id != page.id:
+        flash("Wiki image not found.", "danger")
+        return redirect(url_for('wiki_index'))
+    for path in (
+        os.path.join(app.config['UPLOAD_FOLDER'], image.filename),
+        os.path.join(app.config['UPLOAD_FOLDER'], 'thumbs', image.filename)
+    ):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError as error:
+            print('Failed to remove Wiki image:', error)
+    db.session.delete(image)
+    db.session.commit()
+    flash("Wiki image deleted.", "success")
+    return redirect(url_for('wiki_page_edit', id=page.id))
+
+@app.route('/wiki/<int:id>')
+def wiki_detail(id):
+    project = db.session.get(Project, id)
+    if not project or project.household_id != session.get('household_id') or not project.wiki_enabled or project.is_deleted:
+        flash("Wiki page not found.", "danger")
+        return redirect(url_for('wiki_index'))
+
+    phases = ProjectPhase.query.filter_by(
+        project_id=project.id,
+        is_deleted=False
+    ).order_by(ProjectPhase.sort_order.asc(), ProjectPhase.created_at.asc()).all()
+    phase_groups = []
+    for phase in phases:
+        tasks = ActionItem.query.filter_by(
+            project_id=project.id,
+            phase_id=phase.id,
+            is_deleted=False
+        ).order_by(ActionItem.sort_order.asc()).all()
+        if tasks:
+            phase_groups.append({
+                'phase': phase,
+                'tasks': tasks
+            })
+
+    unassigned_tasks = ActionItem.query.filter_by(
+        project_id=project.id,
+        phase_id=None,
+        is_deleted=False
+    ).order_by(ActionItem.sort_order.asc()).all()
+    if unassigned_tasks:
+        phase_groups.insert(0, {'phase': None, 'tasks': unassigned_tasks})
+
+    return render_template(
+        'wiki_detail.html',
+        project=project,
+        phase_groups=phase_groups
+    )
+
 @app.route('/projects/add', methods=['POST'])
 def add_project():
     due_date_str = request.form.get('due_date')
@@ -1146,6 +1444,8 @@ def add_project():
         name=request.form.get('name'),
         description=request.form.get('description'),
         notes=request.form.get('notes'),
+        wiki_enabled='wiki_enabled' in request.form,
+        wiki_category=(request.form.get('wiki_category') or '').strip() or None,
         asset_id=int(request.form.get('asset_id')) if request.form.get('asset_id') else None,
         estimated_cost=float(request.form.get('estimated_cost')) if request.form.get('estimated_cost') else None,
         due_date=datetime.strptime(due_date_str, '%Y-%m-%d') if due_date_str else None
@@ -1309,6 +1609,8 @@ def edit_project(id):
         project.name = request.form.get('name')
         project.description = request.form.get('description')
         project.notes = request.form.get('notes')
+        project.wiki_enabled = 'wiki_enabled' in request.form
+        project.wiki_category = (request.form.get('wiki_category') or '').strip() or None
         project.asset_id = int(request.form.get('asset_id')) if request.form.get('asset_id') else None
 
         project.estimated_cost = float(request.form.get('estimated_cost')) if request.form.get('estimated_cost') else None
