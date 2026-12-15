@@ -1,0 +1,248 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container mt-4">
+    <div class="mb-3">
+        <a href="{{ url_for('manage_routines') }}" class="btn btn-sm btn-outline-secondary">&larr; Back to Routines</a>
+    </div>
+
+    <div class="card border-secondary mb-4">
+        <div class="card-header border-secondary d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-2">
+            <div>
+                <h1 class="h4 text-info mb-1">{{ routine.name }}</h1>
+                <span class="badge bg-secondary">{{ routine.schedule_type|title }}</span>
+                {% if routine.reset_time %}
+                <span class="small text-muted ms-2">Resets at {{ routine.reset_time }}</span>
+                {% else %}
+                <span class="small text-muted ms-2">Daily reset</span>
+                {% endif %}
+            </div>
+            <div class="d-flex gap-2">
+                <form method="POST" action="{{ url_for('reset_routine', id=routine.id) }}" class="confirm-reset">
+                    <button type="submit" class="btn btn-sm btn-outline-warning">Reset Today</button>
+                </form>
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#editRoutineModal">Edit</button>
+                <form method="POST" action="{{ url_for('delete_routine', id=routine.id) }}" class="confirm-delete">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                </form>
+            </div>
+        </div>
+        {% if routine.description %}
+        <div class="card-body border-bottom border-secondary">
+            <div style="white-space: pre-wrap;">{{ routine.description }}</div>
+        </div>
+        {% endif %}
+        <div class="card-body p-0">
+            <ol class="list-group list-group-flush" id="routine-steps">
+                {% for step in routine.steps if not step.is_deleted %}
+                <li class="list-group-item bg-dark text-light border-secondary d-flex align-items-start gap-3 routine-step" data-id="{{ step.id }}">
+                    <span class="drag-handle text-muted mt-1" style="cursor: move;" title="Drag to reorder"><i class="bi bi-grip-vertical"></i></span>
+                    <input class="form-check-input routine-checkbox mt-1" type="checkbox" data-id="{{ step.id }}" {% if step.id in completed_ids %}checked{% endif %}>
+                    <div class="flex-grow-1 min-w-0">
+                        <div class="d-flex justify-content-between align-items-start gap-2">
+                            <div>
+                                <h5 class="mb-1 {{ 'text-decoration-line-through text-muted' if step.id in completed_ids else '' }}">{{ loop.index }}. {{ step.title }}</h5>
+                                {% if step.notes %}<div class="text-muted small" style="white-space: pre-wrap;">{{ step.notes }}</div>{% endif %}
+                            </div>
+                            <div class="d-flex">
+                                <button type="button" class="btn btn-sm text-secondary edit-step-btn" data-id="{{ step.id }}" data-title="{{ step.title|e }}" data-notes="{{ step.notes|e }}" title="Edit step"><i class="bi bi-pencil"></i></button>
+                                <form method="POST" action="{{ url_for('delete_routine_step', routine_id=routine.id, step_id=step.id) }}" class="confirm-delete">
+                                    <button type="submit" class="btn btn-sm text-danger" title="Delete step"><i class="bi bi-trash"></i></button>
+                                </form>
+                            </div>
+                        </div>
+                        {% if step.images %}
+                        <div class="d-flex flex-wrap gap-2 mt-3">
+                            {% for image in step.images %}
+                            <div>
+                                <a href="{{ url_for('static', filename='uploads/' ~ image.filename) }}" target="_blank" class="text-decoration-none">
+                                    <img src="{{ url_for('static', filename='uploads/thumbs/' ~ image.filename) }}" alt="{{ image.caption or step.title }}" style="width: 150px; height: 150px; object-fit: cover;" class="rounded border border-secondary">
+                                    {% if image.caption %}<div class="small text-muted mt-1">{{ image.caption }}</div>{% endif %}
+                                </a>
+                                <form method="POST" action="{{ url_for('delete_routine_step_image', routine_id=routine.id, step_id=step.id, image_id=image.id) }}" class="confirm-delete mt-1">
+                                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete Photo</button>
+                                </form>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
+                </li>
+                {% else %}
+                <li class="list-group-item bg-dark text-muted text-center py-4">No steps yet.</li>
+                {% endfor %}
+            </ol>
+        </div>
+        <div class="card-footer border-secondary">
+            <button type="button" class="btn btn-primary w-100" data-bs-toggle="modal" data-bs-target="#addStepModal">
+                <i class="bi bi-plus-lg"></i> Add Step
+            </button>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="addStepModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content bg-dark text-light border-secondary">
+            <form method="POST" action="{{ url_for('add_routine_step', id=routine.id) }}" enctype="multipart/form-data">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title">Add Routine Step</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label for="step-title" class="form-label">Step</label>
+                        <input type="text" id="step-title" name="title" class="form-control bg-dark text-light border-secondary" required placeholder="Need to stop for fuel">
+                    </div>
+                    <div class="mb-3">
+                        <label for="step-notes" class="form-label">Instructions (Optional)</label>
+                        <textarea id="step-notes" name="notes" class="form-control bg-dark text-light border-secondary" rows="4"></textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label for="step-images" class="form-label">Photos (Optional)</label>
+                        <input type="file" id="step-images" name="images" class="form-control bg-dark text-light border-secondary" accept="image/*" multiple>
+                    </div>
+                    <div class="mb-0">
+                        <label for="step-image-description" class="form-label">Photo Description (Optional)</label>
+                        <input type="text" id="step-image-description" name="image_description" class="form-control bg-dark text-light border-secondary" placeholder="Describe what the photos show">
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="submit" class="btn btn-primary w-100">Add Step</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="editRoutineModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content bg-dark text-light border-secondary">
+            <form method="POST" action="{{ url_for('edit_routine', id=routine.id) }}">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title">Edit Routine</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label for="edit-routine-name" class="form-label">Name</label>
+                        <input type="text" id="edit-routine-name" name="name" class="form-control bg-dark text-light border-secondary" value="{{ routine.name }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label for="edit-routine-description" class="form-label">Description</label>
+                        <textarea id="edit-routine-description" name="description" class="form-control bg-dark text-light border-secondary" rows="3">{{ routine.description or '' }}</textarea>
+                    </div>
+                    <div class="mb-3">
+                        <label for="edit-routine-schedule" class="form-label">Routine Window</label>
+                        <select id="edit-routine-schedule" name="schedule_type" class="form-select bg-dark text-light border-secondary">
+                            <option value="morning" {% if routine.schedule_type == 'morning' %}selected{% endif %}>Morning</option>
+                            <option value="evening" {% if routine.schedule_type == 'evening' %}selected{% endif %}>Evening</option>
+                            <option value="custom" {% if routine.schedule_type == 'custom' %}selected{% endif %}>Custom</option>
+                        </select>
+                    </div>
+                    <div class="mb-0" id="edit-routine-reset-time" {% if routine.schedule_type != 'custom' %}style="display:none;"{% endif %}>
+                        <label for="edit-reset-time" class="form-label">Daily Reset Time</label>
+                        <input type="time" id="edit-reset-time" name="reset_time" class="form-control bg-dark text-light border-secondary" value="{{ routine.reset_time or '06:00' }}">
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary d-flex justify-content-end">
+                    <button type="submit" class="btn btn-primary">Save Changes</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="editStepModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content bg-dark text-light border-secondary">
+            <form id="edit-step-form" method="POST" action="" enctype="multipart/form-data">
+                <div class="modal-header border-secondary">
+                    <h5 class="modal-title">Edit Routine Step</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label for="edit-step-title" class="form-label">Step</label>
+                        <input type="text" id="edit-step-title" name="title" class="form-control bg-dark text-light border-secondary" required>
+                    </div>
+                    <div class="mb-0">
+                        <label for="edit-step-notes" class="form-label">Instructions (Optional)</label>
+                        <textarea id="edit-step-notes" name="notes" class="form-control bg-dark text-light border-secondary" rows="4"></textarea>
+                    </div>
+                    <div class="mt-3 mb-3">
+                        <label for="edit-step-images" class="form-label">Add Photos (Optional)</label>
+                        <input type="file" id="edit-step-images" name="images" class="form-control bg-dark text-light border-secondary" accept="image/*" multiple>
+                    </div>
+                    <div class="mb-0">
+                        <label for="edit-step-image-description" class="form-label">Photo Description (Optional)</label>
+                        <input type="text" id="edit-step-image-description" name="image_description" class="form-control bg-dark text-light border-secondary">
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="submit" class="btn btn-primary w-100">Save Step</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('.routine-checkbox').forEach(function (checkbox) {
+        checkbox.addEventListener('change', function () {
+            fetch('{{ url_for("toggle_routine_step", routine_id=routine.id, step_id=0) }}'.replace('/0/toggle', '/' + this.dataset.id + '/toggle'), {
+                method: 'POST'
+            }).then(function (response) { return response.json(); }).then(function (result) {
+                if (result.success) {
+                    window.location.reload();
+                }
+            });
+        });
+    });
+
+    const editSchedule = document.getElementById('edit-routine-schedule');
+    const editResetTime = document.getElementById('edit-routine-reset-time');
+    editSchedule.addEventListener('change', function () {
+        editResetTime.style.display = editSchedule.value === 'custom' ? 'block' : 'none';
+    });
+
+    document.querySelectorAll('.edit-step-btn').forEach(function (button) {
+        button.addEventListener('click', function () {
+            const modal = document.getElementById('editStepModal');
+            document.getElementById('edit-step-title').value = this.dataset.title;
+            document.getElementById('edit-step-notes').value = this.dataset.notes || '';
+            document.getElementById('edit-step-form').action =
+                '{{ url_for("edit_routine_step", routine_id=routine.id, step_id=0) }}'.replace('/0/edit', '/' + this.dataset.id + '/edit');
+            new bootstrap.Modal(modal).show();
+        });
+    });
+
+    const stepList = document.getElementById('routine-steps');
+    if (stepList && typeof Sortable !== 'undefined') {
+        Sortable.create(stepList, {
+            handle: '.drag-handle',
+            draggable: '.routine-step',
+            animation: 150,
+            onEnd: function () {
+                const order = [];
+                document.querySelectorAll('.routine-step').forEach(function (row, index) {
+                    order.push({ id: row.dataset.id, sort_order: index });
+                });
+                fetch('{{ url_for("reorder_routine", id=routine.id) }}', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ order: order })
+                });
+            }
+        });
+    }
+
+    document.querySelectorAll('.confirm-reset').forEach(function (form) {
+        form.addEventListener('submit', function (event) {
+            if (!confirm('Reset completion for today?')) event.preventDefault();
+        });
+    });
+});
+</script>
+{% endblock %}

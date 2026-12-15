@@ -456,6 +456,57 @@ class WikiPageImage(db.Model):
     created_at = db.Column(db.DateTime, default=get_local_now)
 
 
+class Routine(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    owner_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
+    name = db.Column(db.String(200), nullable=False)
+    description = db.Column(db.Text, nullable=True)
+    schedule_type = db.Column(db.String(20), default='morning')  # morning, evening, custom
+    reset_time = db.Column(db.String(5), nullable=True)
+    is_deleted = db.Column(db.Boolean, default=False)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=get_local_now)
+    updated_at = db.Column(db.DateTime, default=get_local_now, onupdate=get_local_now)
+
+    steps = db.relationship('RoutineStep', backref='routine', lazy=True, cascade='all, delete-orphan',
+                            order_by='RoutineStep.sort_order')
+    owner = db.relationship('User', backref='routines_owned', lazy=True)
+
+
+class RoutineStep(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    routine_id = db.Column(db.Integer, db.ForeignKey('routine.id'), nullable=False)
+    title = db.Column(db.String(255), nullable=False)
+    notes = db.Column(db.Text, nullable=True)
+    sort_order = db.Column(db.Integer, default=0)
+    is_deleted = db.Column(db.Boolean, default=False)
+    deleted_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=get_local_now)
+
+    images = db.relationship('RoutineStepImage', backref='step', lazy=True, cascade='all, delete-orphan',
+                             order_by='RoutineStepImage.created_at')
+
+
+class RoutineStepImage(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    routine_step_id = db.Column(db.Integer, db.ForeignKey('routine_step.id'), nullable=False)
+    filename = db.Column(db.String(255), nullable=False)
+    caption = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, default=get_local_now)
+
+
+class RoutineCompletion(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    routine_id = db.Column(db.Integer, db.ForeignKey('routine.id'), nullable=False)
+    routine_step_id = db.Column(db.Integer, db.ForeignKey('routine_step.id'), nullable=False)
+    completion_date = db.Column(db.Date, nullable=False)
+    completed_at = db.Column(db.DateTime, default=get_local_now)
+
+
 class HouseholdList(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
@@ -662,6 +713,8 @@ def inject_global_data():
         'icebox_view': 'Icebox',
         'manage_projects': 'Projects',
         'wiki_index': 'Wiki',
+        'manage_routines': 'Routines',
+        'routine_detail': 'Routine',
         'wiki_page_new': 'New Wiki Page',
         'wiki_page_detail': 'Wiki Page',
         'wiki_page_edit': 'Edit Wiki Page',
@@ -691,6 +744,7 @@ def inject_global_data():
         'someday_view': ('Keep Possibilities Without Pressure', 'Store ideas you may want to pursue later. Review them regularly, but keep them out of your active commitments until the time is right.'),
         'manage_projects': ('Track Desired Outcomes', 'A project is any outcome that needs more than one action. Keep its next physical action on the board so the project keeps moving.'),
         'wiki_index': ('Keep and Find Household Knowledge', 'Turn eligible projects into reusable procedures, guides, and reference notes for everyone in the household.'),
+        'manage_routines': ('Build Repeatable Procedures', 'Create ordered daily routines, check off each step, and add photos for procedures that are easier to see than describe.'),
         'manage_lists': ('Organize Reference and Checklists', 'Use lists for reusable information and collections that do not need to compete with your next actions.'),
         'manage_expenses': ('Record Household Spending', 'Capture expenses with their related project so planning reflects the full cost of your commitments.'),
         'assets': ('Maintain What You Own', 'Keep useful details about household assets here, then turn maintenance needs into clear next actions when they arise.'),
@@ -727,6 +781,7 @@ def inject_global_data():
         'Management': {
             'manage_projects': 'Projects',
             'wiki_index': 'Wiki',
+            'manage_routines': 'Routines',
             'manage_lists': 'Lists',
             'manage_expenses': 'Expenses',
             'assets': 'Assets',
@@ -891,6 +946,13 @@ def run_migrations():
 
     db.session.rollback()
     with db.session.begin():
+        if 'routine' not in all_tables:
+            print("Creating Routine tables...")
+            Routine.__table__.create(db.engine)
+            RoutineStep.__table__.create(db.engine)
+            RoutineStepImage.__table__.create(db.engine)
+            RoutineCompletion.__table__.create(db.engine)
+
         if 'wiki_page' not in all_tables:
             print("Creating Wiki tables...")
             WikiPage.__table__.create(db.engine)
@@ -2791,6 +2853,286 @@ def admin_purge():
     else:
         flash('Unauthorized access.', 'danger')
     return redirect(url_for('dashboard'))
+
+@app.route('/routines')
+def manage_routines():
+    hid = session.get('household_id')
+    routines = Routine.query.filter_by(household_id=hid, is_deleted=False).order_by(
+        Routine.schedule_type, Routine.name
+    ).all()
+    today = get_local_now().date()
+    routine_data = []
+    for routine in routines:
+        active_steps = [step for step in routine.steps if not step.is_deleted]
+        completed_count = RoutineCompletion.query.filter_by(
+            household_id=hid,
+            routine_id=routine.id,
+            completion_date=today
+        ).count()
+        routine_data.append({
+            'routine': routine,
+            'active_steps': active_steps,
+            'completed_count': min(completed_count, len(active_steps)),
+            'total_count': len(active_steps)
+        })
+    return render_template('routines.html', routine_data=routine_data)
+
+@app.route('/routines/create', methods=['POST'])
+def create_routine():
+    hid = session.get('household_id')
+    name = (request.form.get('name') or '').strip()
+    if not name:
+        flash("A routine name is required.", "danger")
+        return redirect(url_for('manage_routines'))
+    schedule_type = request.form.get('schedule_type', 'morning')
+    if schedule_type not in {'morning', 'evening', 'custom'}:
+        schedule_type = 'morning'
+    routine = Routine(
+        household_id=hid,
+        owner_id=session['user_id'],
+        name=name,
+        description=(request.form.get('description') or '').strip() or None,
+        schedule_type=schedule_type,
+        reset_time=request.form.get('reset_time') if schedule_type == 'custom' else None
+    )
+    db.session.add(routine)
+    db.session.commit()
+    flash(f"Routine '{routine.name}' created.", "success")
+    return redirect(url_for('routine_detail', id=routine.id))
+
+@app.route('/routines/<int:id>')
+def routine_detail(id):
+    routine = db.session.get(Routine, id)
+    if not routine or routine.household_id != session.get('household_id') or routine.is_deleted:
+        flash("Routine not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    today = get_local_now().date()
+    completed_ids = {
+        completion.routine_step_id for completion in RoutineCompletion.query.filter_by(
+            household_id=session.get('household_id'),
+            routine_id=routine.id,
+            completion_date=today
+        ).all()
+    }
+    return render_template('routine_detail.html', routine=routine, completed_ids=completed_ids, today=today)
+
+@app.route('/routines/<int:id>/edit', methods=['POST'])
+def edit_routine(id):
+    routine = db.session.get(Routine, id)
+    if not routine or routine.household_id != session.get('household_id'):
+        flash("Routine not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    name = (request.form.get('name') or '').strip()
+    if not name:
+        flash("A routine name is required.", "danger")
+        return redirect(url_for('routine_detail', id=id))
+    schedule_type = request.form.get('schedule_type', 'morning')
+    if schedule_type not in {'morning', 'evening', 'custom'}:
+        schedule_type = 'morning'
+    routine.name = name
+    routine.description = (request.form.get('description') or '').strip() or None
+    routine.schedule_type = schedule_type
+    routine.reset_time = request.form.get('reset_time') if schedule_type == 'custom' else None
+    db.session.commit()
+    flash("Routine updated.", "success")
+    return redirect(url_for('routine_detail', id=id))
+
+@app.route('/routines/<int:id>/delete', methods=['POST'])
+def delete_routine(id):
+    routine = db.session.get(Routine, id)
+    if not routine or routine.household_id != session.get('household_id'):
+        flash("Routine not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    routine.is_deleted = True
+    routine.deleted_at = get_local_now()
+    db.session.commit()
+    flash(f"Routine '{routine.name}' deleted.", "success")
+    return redirect(url_for('manage_routines'))
+
+@app.route('/routines/<int:id>/reset', methods=['POST'])
+def reset_routine(id):
+    routine = db.session.get(Routine, id)
+    if not routine or routine.household_id != session.get('household_id'):
+        flash("Routine not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    today = get_local_now().date()
+    RoutineCompletion.query.filter_by(
+        household_id=session.get('household_id'),
+        routine_id=routine.id,
+        completion_date=today
+    ).delete()
+    db.session.commit()
+    flash("Today's routine progress was reset.", "success")
+    return redirect(url_for('routine_detail', id=id))
+
+@app.route('/routines/<int:id>/steps', methods=['POST'])
+def add_routine_step(id):
+    routine = db.session.get(Routine, id)
+    if not routine or routine.household_id != session.get('household_id'):
+        flash("Routine not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    title = (request.form.get('title') or '').strip()
+    if not title:
+        flash("A step title is required.", "danger")
+        return redirect(url_for('routine_detail', id=id))
+    highest = RoutineStep.query.filter_by(routine_id=id, is_deleted=False).order_by(
+        RoutineStep.sort_order.desc()
+    ).first()
+    step = RoutineStep(
+        household_id=session.get('household_id'),
+        routine_id=id,
+        title=title,
+        notes=(request.form.get('notes') or '').strip() or None,
+        sort_order=(highest.sort_order + 1) if highest else 0
+    )
+    db.session.add(step)
+    db.session.flush()
+
+    for file in request.files.getlist('images'):
+        if not file.filename:
+            continue
+        ext = secure_filename(file.filename).rsplit('.', 1)[-1].lower()
+        if ext not in {'png', 'jpg', 'jpeg', 'gif', 'webp'}:
+            continue
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        unique_name = f"routine_{step.id}_{uuid4().hex}.{ext}"
+        filepath = os.path.join(app.config['UPLOAD_FOLDER'], unique_name)
+        file.save(filepath)
+        try:
+            thumb_dir = os.path.join(app.config['UPLOAD_FOLDER'], 'thumbs')
+            os.makedirs(thumb_dir, exist_ok=True)
+            with Image.open(filepath) as im:
+                im = im.convert('RGB')
+                im.thumbnail((400, 400))
+                im.save(os.path.join(thumb_dir, unique_name), format='JPEG', quality=85)
+        except Exception as error:
+            print('Routine step thumbnail generation failed:', error)
+        db.session.add(RoutineStepImage(
+            household_id=session.get('household_id'),
+            routine_step_id=step.id,
+            filename=unique_name,
+            caption=(request.form.get('image_description') or '').strip() or None
+        ))
+    db.session.commit()
+    flash("Routine step added.", "success")
+    return redirect(url_for('routine_detail', id=id))
+
+@app.route('/routines/<int:routine_id>/steps/<int:step_id>/edit', methods=['POST'])
+def edit_routine_step(routine_id, step_id):
+    routine = db.session.get(Routine, routine_id)
+    step = db.session.get(RoutineStep, step_id)
+    if not routine or not step or routine.household_id != session.get('household_id') or step.routine_id != routine.id:
+        flash("Routine step not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    title = (request.form.get('title') or '').strip()
+    if not title:
+        flash("A step title is required.", "danger")
+        return redirect(url_for('routine_detail', id=routine_id))
+    step.title = title
+    step.notes = (request.form.get('notes') or '').strip() or None
+
+    for file in request.files.getlist('images'):
+        if not file.filename:
+            continue
+        ext = secure_filename(file.filename).rsplit('.', 1)[-1].lower()
+        if ext not in {'png', 'jpg', 'jpeg', 'gif', 'webp'}:
+            continue
+        os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+        unique_name = f"routine_{step.id}_{uuid4().hex}.{ext}"
+        filepath = os.path.join(app.config['UPLOAD_FOLDER'], unique_name)
+        file.save(filepath)
+        try:
+            thumb_dir = os.path.join(app.config['UPLOAD_FOLDER'], 'thumbs')
+            os.makedirs(thumb_dir, exist_ok=True)
+            with Image.open(filepath) as im:
+                im = im.convert('RGB')
+                im.thumbnail((400, 400))
+                im.save(os.path.join(thumb_dir, unique_name), format='JPEG', quality=85)
+        except Exception as error:
+            print('Routine step thumbnail generation failed:', error)
+        db.session.add(RoutineStepImage(
+            household_id=session.get('household_id'),
+            routine_step_id=step.id,
+            filename=unique_name,
+            caption=(request.form.get('image_description') or '').strip() or None
+        ))
+    db.session.commit()
+    flash("Routine step updated.", "success")
+    return redirect(url_for('routine_detail', id=routine_id))
+
+@app.route('/routines/<int:routine_id>/steps/<int:step_id>/toggle', methods=['POST'])
+def toggle_routine_step(routine_id, step_id):
+    routine = db.session.get(Routine, routine_id)
+    step = db.session.get(RoutineStep, step_id)
+    if not routine or not step or routine.household_id != session.get('household_id') or step.routine_id != routine.id:
+        return jsonify(success=False), 404
+    today = get_local_now().date()
+    completion = RoutineCompletion.query.filter_by(
+        household_id=session.get('household_id'),
+        routine_id=routine_id,
+        routine_step_id=step_id,
+        completion_date=today
+    ).first()
+    if completion:
+        db.session.delete(completion)
+        is_checked = False
+    else:
+        db.session.add(RoutineCompletion(
+            household_id=session.get('household_id'),
+            routine_id=routine_id,
+            routine_step_id=step_id,
+            completion_date=today
+        ))
+        is_checked = True
+    db.session.commit()
+    return jsonify(success=True, is_checked=is_checked)
+
+@app.route('/routines/<int:routine_id>/steps/<int:step_id>/delete', methods=['POST'])
+def delete_routine_step(routine_id, step_id):
+    routine = db.session.get(Routine, routine_id)
+    step = db.session.get(RoutineStep, step_id)
+    if not routine or not step or routine.household_id != session.get('household_id') or step.routine_id != routine.id:
+        flash("Routine step not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    step.is_deleted = True
+    step.deleted_at = get_local_now()
+    db.session.commit()
+    flash("Routine step deleted.", "success")
+    return redirect(url_for('routine_detail', id=routine_id))
+
+@app.route('/routines/<int:id>/reorder', methods=['POST'])
+def reorder_routine(id):
+    routine = db.session.get(Routine, id)
+    if not routine or routine.household_id != session.get('household_id'):
+        return jsonify(success=False), 404
+    for data in request.json.get('order', []):
+        step = db.session.get(RoutineStep, int(data['id']))
+        if step and step.routine_id == id:
+            step.sort_order = int(data['sort_order'])
+    db.session.commit()
+    return jsonify(success=True)
+
+@app.route('/routines/<int:routine_id>/steps/<int:step_id>/images/<int:image_id>/delete', methods=['POST'])
+def delete_routine_step_image(routine_id, step_id, image_id):
+    routine = db.session.get(Routine, routine_id)
+    step = db.session.get(RoutineStep, step_id)
+    image = db.session.get(RoutineStepImage, image_id)
+    if not routine or not step or not image or routine.household_id != session.get('household_id') or step.routine_id != routine.id or image.routine_step_id != step.id:
+        flash("Routine step image not found.", "danger")
+        return redirect(url_for('manage_routines'))
+    for path in (
+        os.path.join(app.config['UPLOAD_FOLDER'], image.filename),
+        os.path.join(app.config['UPLOAD_FOLDER'], 'thumbs', image.filename)
+    ):
+        try:
+            if os.path.exists(path):
+                os.remove(path)
+        except OSError as error:
+            print('Failed to remove routine step image:', error)
+    db.session.delete(image)
+    db.session.commit()
+    flash("Routine step image deleted.", "success")
+    return redirect(url_for('routine_detail', id=routine_id))
 
 @app.route('/lists')
 def manage_lists():
