@@ -1090,6 +1090,10 @@ def kanban():
 @app.route('/projects')
 def manage_projects():
     hid = session.get('household_id')
+    sort_by = request.args.get('sort', 'newest')
+    if sort_by not in {'az', 'za', 'newest', 'oldest'}:
+        sort_by = 'newest'
+
     projects = Project.query.filter_by(household_id=hid, status='active', is_deleted=False).all()
 
     projects_data = []
@@ -1122,8 +1126,17 @@ def manage_projects():
             'last_touched': last_touched,
             'thumbnail_filename': latest_image.filename if latest_image else None
         })
-    projects_data.sort(key=lambda data: data['last_touched'] or datetime.min, reverse=True)
-    return render_template('projects.html', projects_data=projects_data)
+
+    if sort_by == 'az':
+        projects_data.sort(key=lambda data: data['project'].name.lower())
+    elif sort_by == 'za':
+        projects_data.sort(key=lambda data: data['project'].name.lower(), reverse=True)
+    elif sort_by == 'oldest':
+        projects_data.sort(key=lambda data: data['last_touched'] or datetime.min)
+    else:
+        projects_data.sort(key=lambda data: data['last_touched'] or datetime.min, reverse=True)
+
+    return render_template('projects.html', projects_data=projects_data, current_sort=sort_by)
 
 @app.route('/projects/add', methods=['POST'])
 def add_project():

@@ -20,6 +20,17 @@
             }
         }
     </style>
+    <div class="d-flex justify-content-end mb-3">
+        <form method="GET" action="{{ url_for('manage_projects') }}" class="d-flex align-items-center gap-2">
+            <label for="project-sort" class="small text-muted text-nowrap">Sort by</label>
+            <select id="project-sort" name="sort" class="form-select form-select-sm bg-dark text-light border-secondary" onchange="this.form.submit()">
+                <option value="newest" {% if current_sort == 'newest' %}selected{% endif %}>Newest</option>
+                <option value="oldest" {% if current_sort == 'oldest' %}selected{% endif %}>Oldest</option>
+                <option value="az" {% if current_sort == 'az' %}selected{% endif %}>A-Z</option>
+                <option value="za" {% if current_sort == 'za' %}selected{% endif %}>Z-A</option>
+            </select>
+        </form>
+    </div>
     <div class="vstack gap-3">
         {% for data in projects_data %}
         {% set proj = data.project %}
