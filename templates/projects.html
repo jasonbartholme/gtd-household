@@ -5,17 +5,43 @@
         <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#addProjectModal">+ New Project</button>
     </div>
     {% include '_page_intro.html' %}
-    <div class="row g-3">
+    <style>
+        .project-row-thumbnail {
+            width: 112px;
+            height: 112px;
+            flex: 0 0 112px;
+            object-fit: cover;
+        }
+        @media (max-width: 575.98px) {
+            .project-row-thumbnail {
+                width: 88px;
+                height: 88px;
+                flex-basis: 88px;
+            }
+        }
+    </style>
+    <div class="vstack gap-3">
         {% for data in projects_data %}
         {% set proj = data.project %}
-        <div class="col-md-6">
-            <div class="card bg-dark border-secondary shadow-sm h-100 card-hover">
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-start mb-2">
-                        <h5 class="card-title text-light mb-0"><a href="{{ url_for('project_detail', id=proj.id) }}" class="text-decoration-none text-info">{{ proj.name }}</a></h5>
+        <article class="card bg-dark border-secondary shadow-sm card-hover">
+            <div class="card-body d-flex align-items-start gap-3">
+                {% if data.thumbnail_filename %}
+                <img src="{{ url_for('static', filename='uploads/thumbs/' ~ data.thumbnail_filename) }}"
+                     class="project-row-thumbnail rounded"
+                     alt="{{ proj.name }}">
+                {% else %}
+                <div class="project-row-thumbnail rounded bg-secondary d-flex align-items-center justify-content-center"
+                     aria-label="No image for {{ proj.name }}">
+                    <i class="bi bi-folder2-open fs-2 text-light"></i>
+                </div>
+                {% endif %}
+                <div class="flex-grow-1 min-w-0">
+                    <div class="d-flex justify-content-between align-items-start mb-2 gap-2">
+                        <h5 class="card-title text-light mb-0 text-truncate"><a href="{{ url_for('project_detail', id=proj.id) }}" class="text-decoration-none text-info">{{ proj.name }}</a></h5>
                         <span class="badge {{ 'bg-success' if proj.status == 'completed' else 'bg-primary' }}">{{ proj.status|title }}</span>
                     </div>
-                    <p class="text-muted small mb-3">{{ proj.description[:100] if proj.description else 'No description provided.' }}</p>
+                    <p class="text-muted small mb-2">{{ proj.description[:100] if proj.description else 'No description provided.' }}</p>
+                    <div class="small text-muted mb-2"><i class="bi bi-clock-history"></i> Last touched {{ data.last_touched|humanize }}</div>
 
                     <div class="d-flex justify-content-between align-items-center small mb-2">
                         {% if proj.estimated_cost %}
@@ -45,7 +71,7 @@
                     {% endif %}
                 </div>
             </div>
-        </div>
+        </article>
         {% else %}
         <div class="col-12 text-center py-5">
             <h5 class="text-muted">No active projects.</h5>

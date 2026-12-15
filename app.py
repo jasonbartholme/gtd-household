@@ -231,6 +231,7 @@ class Project(db.Model):
     estimated_cost = db.Column(db.Float, nullable=True)
     due_date = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=get_local_now)
+    updated_at = db.Column(db.DateTime, default=get_local_now, onupdate=get_local_now)
     completed_at = db.Column(db.DateTime, nullable=True)
     is_deleted = db.Column(db.Boolean, default=False)
     deleted_at = db.Column(db.DateTime, nullable=True)
@@ -912,6 +913,11 @@ def run_migrations():
             print("Adding 'notes' column to 'project' table...")
             db.session.execute(text('ALTER TABLE project ADD COLUMN notes TEXT'))
 
+        if 'updated_at' not in project_columns:
+            print("Adding 'updated_at' column to 'project' table...")
+            db.session.execute(text('ALTER TABLE project ADD COLUMN updated_at DATETIME'))
+            db.session.execute(text('UPDATE project SET updated_at = created_at WHERE updated_at IS NULL'))
+
         for project in Project.query.all():
             if not ProjectPhase.query.filter_by(project_id=project.id, is_deleted=False).first():
                 db.session.add(ProjectPhase(project_id=project.id, household_id=project.household_id, name='General', sort_order=0))
@@ -1084,7 +1090,7 @@ def kanban():
 @app.route('/projects')
 def manage_projects():
     hid = session.get('household_id')
-    projects = Project.query.filter_by(household_id=hid, status='active', is_deleted=False).order_by(Project.created_at.desc()).all()
+    projects = Project.query.filter_by(household_id=hid, status='active', is_deleted=False).all()
 
     projects_data = []
     for proj in projects:
@@ -1094,11 +1100,29 @@ def manage_projects():
 
         total_cost = db.session.query(db.func.sum(Expense.amount)).filter_by(project_id=proj.id).scalar() or 0
 
+        activity_dates = [proj.updated_at, proj.created_at]
+        activity_dates.extend(action.status_changed_at for action in proj.actions)
+        activity_dates.extend(action.completed_at for action in proj.actions)
+        activity_dates.extend(action.created_at for action in proj.actions)
+        activity_dates.extend(image.created_at for image in proj.images)
+        activity_dates.extend(expense.date for expense in proj.expenses.filter_by(is_deleted=False).all())
+        activity_dates.extend(phase.created_at for phase in proj.phases)
+        last_touched = max((value for value in activity_dates if value), default=proj.created_at)
+
+        latest_image = max(
+            (image for image in proj.images),
+            key=lambda image: image.created_at or datetime.min,
+            default=None
+        )
+
         projects_data.append({
             'project': proj,
             'percentage_completed': round(percentage_completed),
-            'total_cost': total_cost
+            'total_cost': total_cost,
+            'last_touched': last_touched,
+            'thumbnail_filename': latest_image.filename if latest_image else None
         })
+    projects_data.sort(key=lambda data: data['last_touched'] or datetime.min, reverse=True)
     return render_template('projects.html', projects_data=projects_data)
 
 @app.route('/projects/add', methods=['POST'])
