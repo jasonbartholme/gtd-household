@@ -234,8 +234,6 @@ class Project(db.Model):
     completed_at = db.Column(db.DateTime, nullable=True)
     is_deleted = db.Column(db.Boolean, default=False)
     deleted_at = db.Column(db.DateTime, nullable=True)
-    impact = db.Column(db.Float, nullable=True) # 0-100, subjective impact rating
-    effort = db.Column(db.Float, nullable=True) # 0-100, subjective effort rating
 
     actions = db.relationship('ActionItem', backref='project', lazy=True, order_by="ActionItem.sort_order")
     phases = db.relationship('ProjectPhase', backref='project', lazy=True, order_by='ProjectPhase.sort_order')
@@ -307,8 +305,6 @@ class ActionItem(db.Model):
     base_points = db.Column(db.Integer, default=10)
     time_estimate = db.Column(db.Integer, nullable=True) # In minutes
     energy_level = db.Column(db.String(20), nullable=True) # e.g., Low, Medium, High
-    impact = db.Column(db.Float, nullable=True) # 0-100, subjective impact rating
-    effort = db.Column(db.Float, nullable=True) # 0-100, subjective effort rating
     blocked_reason = db.Column(db.Text, nullable=True)
     blocked_by_task_id = db.Column(db.Integer, db.ForeignKey('action_item.id'), nullable=True)
     owner_user_id = db.Column(db.Integer, db.ForeignKey('user.id'))
@@ -635,7 +631,6 @@ def inject_global_data():
         'inbox': 'Inbox',
         'today_done_view': 'Today',
         'context_report': 'Context Report',
-        'impact_effort_report': 'Impact/Effort Matrix',
         'review': 'Review',
         'icebox_view': 'Icebox',
         'manage_projects': 'Projects',
@@ -670,7 +665,6 @@ def inject_global_data():
         'supplies': ('Keep Supplies Reliable', 'Track consumables and reorder points so routine needs become visible before they turn into interruptions.'),
         'calendar_view': ('Honor the Hard Landscape', 'Use the calendar for date-specific commitments. Keep flexible work on the board, where you can choose it in context.'),
         'context_report': ('Work by Context', 'GTD contexts group actions by where, when, or how you can do them, making it easier to choose useful work in the moment.'),
-        'impact_effort_report': ('See the Tradeoffs', 'Compare the expected impact and effort of active work to help choose the next action deliberately.'),
         'expense_report': ('Review Spending Patterns', 'Regular review turns captured expense data into better household decisions.'),
         'today_done_view': ('Notice Completed Work', 'Review completed work across any day or time span to build trust in your system and recognize progress.'),
         'leaderboard': ('Celebrate Meaningful Progress', 'Use the leaderboard to notice completed commitments and recognize consistent follow-through across the household.'),
@@ -695,7 +689,6 @@ def inject_global_data():
             'today_done_view': 'Today',
             'leaderboard': 'Leaderboard',
             'context_report': 'Context Report',
-            'impact_effort_report': 'Impact/Effort Matrix',
             'expense_report': 'Expense Report',
             'calendar_view': 'Calendar',
         },
@@ -905,14 +898,6 @@ def run_migrations():
         if 'deleted_at' not in project_phase_columns:
             db.session.execute(text('ALTER TABLE project_phase ADD COLUMN deleted_at DATETIME'))
 
-        # Migration 10: Add impact/effort matrix fields to action_item and project
-        # (must run before any ORM query against Project/ActionItem, since the model
-        # classes already declare these columns)
-        if 'impact' not in action_item_columns:
-            print("Adding 'impact' and 'effort' columns to 'action_item' table...")
-            db.session.execute(text('ALTER TABLE action_item ADD COLUMN impact FLOAT'))
-            db.session.execute(text('ALTER TABLE action_item ADD COLUMN effort FLOAT'))
-
         if 'blocked_reason' not in action_item_columns:
             print("Adding blocked-task fields to 'action_item' table...")
             db.session.execute(text('ALTER TABLE action_item ADD COLUMN blocked_reason TEXT'))
@@ -922,11 +907,6 @@ def run_migrations():
             print("Adding 'status_changed_at' column to 'action_item' table...")
             db.session.execute(text('ALTER TABLE action_item ADD COLUMN status_changed_at DATETIME'))
             db.session.execute(text('UPDATE action_item SET status_changed_at = created_at WHERE status_changed_at IS NULL'))
-
-        if 'impact' not in project_columns:
-            print("Adding 'impact' and 'effort' columns to 'project' table...")
-            db.session.execute(text('ALTER TABLE project ADD COLUMN impact FLOAT'))
-            db.session.execute(text('ALTER TABLE project ADD COLUMN effort FLOAT'))
 
         if 'notes' not in project_columns:
             print("Adding 'notes' column to 'project' table...")
@@ -1024,9 +1004,6 @@ def run_migrations():
             print("Adding 'estimated_cost' and 'due_date' columns to 'project' table...")
             db.session.execute(text('ALTER TABLE project ADD COLUMN estimated_cost FLOAT'))
             db.session.execute(text('ALTER TABLE project ADD COLUMN due_date DATETIME'))
-
-        # Migration 10: Add impact/effort matrix fields to action_item and project
-        # (moved earlier, before the Project.query.all() ORM query above)
 
         # Migration 6: Create the setting table if it doesn't exist
         if 'setting' not in all_tables:
@@ -1300,8 +1277,6 @@ def edit_project(id):
         project.estimated_cost = float(request.form.get('estimated_cost')) if request.form.get('estimated_cost') else None
         due_date_str = request.form.get('due_date')
         project.due_date = datetime.strptime(due_date_str, '%Y-%m-%d') if due_date_str else None
-        project.impact = float(request.form.get('impact')) if request.form.get('impact') else None
-        project.effort = float(request.form.get('effort')) if request.form.get('effort') else None
 
         supply_ids = request.form.getlist('supplies')
         project.supplies = Supply.query.filter(Supply.id.in_(supply_ids)).all() if supply_ids else []
@@ -1822,8 +1797,6 @@ def edit_action(id):
         action.item_type = request.form.get('item_type')
         action.complexity_fib = int(request.form.get('complexity_fib'))
         action.time_estimate = int(request.form.get('time_estimate')) if request.form.get('time_estimate') else None
-        action.impact = float(request.form.get('impact')) if request.form.get('impact') else None
-        action.effort = float(request.form.get('effort')) if request.form.get('effort') else None
         action.context = format_context(request.form.get('context'))
         action.description = (request.form.get('description') or '').strip() or None
         new_status = request.form.get('status')
@@ -2997,44 +2970,6 @@ def context_report():
         context_data=context_data,
         context_breakdown=context_breakdown
     )
-
-
-@app.route('/reports/impact-effort')
-def impact_effort_report():
-    hid = session.get('household_id')
-
-    tasks = ActionItem.query.filter(
-        ActionItem.household_id == hid,
-        ActionItem.is_deleted == False,
-        ActionItem.status.notin_(['done', 'archived']),
-        ActionItem.impact.isnot(None),
-        ActionItem.effort.isnot(None)
-    ).order_by(ActionItem.title.asc()).all()
-
-    projects = Project.query.filter(
-        Project.household_id == hid,
-        Project.is_deleted == False,
-        Project.status != 'completed',
-        Project.impact.isnot(None),
-        Project.effort.isnot(None)
-    ).order_by(Project.name.asc()).all()
-
-    def serialize_item(item, item_type):
-        return {
-            'id': item.id,
-            'title': item.title if item_type == 'task' else item.name,
-            'type': item_type,
-            'impact': item.impact,
-            'effort': item.effort,
-            'status': item.status,
-            'project_name': item.project.name if item_type == 'task' and item.project else None,
-            'description': (item.description or '')[:140],
-            'edit_url': url_for('edit_action', id=item.id) if item_type == 'task' else url_for('edit_project', id=item.id)
-        }
-
-    matrix_items = [serialize_item(t, 'task') for t in tasks] + [serialize_item(p, 'project') for p in projects]
-
-    return render_template('impact_effort_report.html', matrix_items=matrix_items)
 
 
 @app.route('/reports/expenses')
