@@ -31,6 +31,13 @@
                             <div class="col-6"><label class="small text-muted">Weekday Capacity</label><input type="number" name="weekday" class="form-control bg-dark text-light border-secondary" value="{{ u.weekday_capacity_points }}"></div>
                             <div class="col-6"><label class="small text-muted">Weekend Capacity</label><input type="number" name="weekend" class="form-control bg-dark text-light border-secondary" value="{{ u.weekend_capacity_points }}"></div>
                         </div>
+                        <div class="mb-3">
+                            <label for="fontPreference{{ u.id }}" class="small text-muted">Font Preference</label>
+                            <select id="fontPreference{{ u.id }}" name="font_preference" class="form-select bg-dark text-light border-secondary">
+                                <option value="default" {% if (u.font_preference or 'default') == 'default' %}selected{% endif %}>Default</option>
+                                <option value="opendyslexic" {% if u.font_preference == 'opendyslexic' %}selected{% endif %}>OpenDyslexic</option>
+                            </select>
+                        </div>
                     </div>
                     <div class="modal-footer border-secondary"><button class="btn btn-success w-100">Save Changes</button></div>
                 </form>
@@ -49,6 +56,13 @@
                     <div class="row g-2 mb-3">
                         <div class="col-6"><label class="small text-muted">Weekday Capacity</label><input type="number" name="weekday" class="form-control bg-dark text-light border-secondary" value="20"></div>
                         <div class="col-6"><label class="small text-muted">Weekend Capacity</label><input type="number" name="weekend" class="form-control bg-dark text-light border-secondary" value="30"></div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="newUserFontPreference" class="small text-muted">Font Preference</label>
+                        <select id="newUserFontPreference" name="font_preference" class="form-select bg-dark text-light border-secondary">
+                            <option value="default">Default</option>
+                            <option value="opendyslexic">OpenDyslexic</option>
+                        </select>
                     </div>
                 </div>
                 <div class="modal-footer border-secondary"><button class="btn btn-success w-100">Add Member</button></div>

@@ -62,7 +62,8 @@ Key Features
 *   **Today's Done Page:** A dedicated page to view all tasks completed today, along with total tasks and points earned for the day.
 *   **Weekly Review Hub:** A dedicated screen to guide you through clearing your inbox, reviewing recurring items, and following up on blocked tasks.
 *   **Activity Dashboard:** Monitor recent household activity and today's completion count.
-*   **Multi-User Environment:** Support for multiple household members with configurable weekday and weekend capacity limits, plus user switching from the navigation.
+*   **Multi-User Environment:** Support for multiple household members with configurable weekday and weekend capacity limits, per-user font preferences, and user switching from the navigation.
+*   **OpenDyslexic Font:** Each household member can choose the OpenDyslexic font instead of the default application font.
 
 ### Administration & Data Management
 
@@ -70,7 +71,9 @@ Key Features
 *   **Archive Page:** A paginated and searchable view of all completed tasks and projects.
 *   **Task Defaults:** Configure household defaults for task context, time estimate, due-date offset, and energy level to standardize incoming work.
 *   **New-User Guidance:** GTD-oriented page descriptions can be shown or hidden globally from the admin panel.
-*   **Settings Page:** Available at `/admin` (and `/settings`) for database health, activity, active lists, image counts, upload storage, task defaults, and UI preferences.
+*   **Inspirational Quotes:** Admins can add, edit, reorder, and delete single-sentence quotes from the settings panel. A quote can be enabled or disabled, displayed at a configurable interval, and selected in either sequential or random order.
+*   **No-Repeat Random Quotes:** Random quote rotation keeps track of displayed items and avoids repeating a quote until every available quote in the current cycle has been shown.
+*   **Settings Page:** Available at `/admin` (and `/settings`) for database health, activity, active lists, image counts, upload storage, task defaults, UI preferences, push notifications, and inspirational quotes.
 *   **Data Portability:** 1-click JSON export of the entire database for seamless backups. Restore from a JSON file.
 *   **Automatic Backups:** A daily scheduler creates a JSON backup when activity has changed since the previous backup.
 *   **Admin Purge:** Admins can execute a hard purge to permanently delete stale, soft-deleted lists and list items.

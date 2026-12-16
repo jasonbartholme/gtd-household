@@ -284,6 +284,7 @@ class User(db.Model):
     role = db.Column(db.String(20), default='member') # admin, member
     weekday_capacity_points = db.Column(db.Integer, default=20)
     weekend_capacity_points = db.Column(db.Integer, default=30)
+    font_preference = db.Column(db.String(20), default='default', nullable=False)
 
 class Project(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -750,6 +751,7 @@ def inject_global_data():
     current_user_id = session.get('user_id')
     current_user = db.session.get(User, current_user_id) if current_user_id else None
     all_users = User.query.all()
+    font_preference = current_user.font_preference if current_user and current_user.font_preference else 'default'
 
     # Data for global modals and forms
     hid = session.get('household_id')
@@ -868,6 +870,7 @@ def inject_global_data():
     return dict(
         current_user=current_user,
         all_users=all_users,
+        font_preference=font_preference,
         all_projects=all_projects,
         all_assets=Asset.query.filter_by(household_id=hid).order_by(Asset.name).all() if hid else [],
         today=get_local_now().date(),
@@ -1009,6 +1012,7 @@ def run_migrations():
     inspector = inspect(db.engine)
     action_item_columns = [c['name'] for c in inspector.get_columns('action_item')]
     household_columns = [c['name'] for c in inspector.get_columns('household')]
+    user_columns = [c['name'] for c in inspector.get_columns('user')] if 'user' in inspector.get_table_names() else []
     project_columns = [c['name'] for c in inspector.get_columns('project')]
     expense_columns = [c['name'] for c in inspector.get_columns('expense')]
     asset_columns = [c['name'] for c in inspector.get_columns('asset')]
@@ -1039,6 +1043,8 @@ def run_migrations():
             db.session.execute(text('ALTER TABLE household ADD COLUMN default_task_due_days INTEGER DEFAULT 14'))
         if 'default_task_energy_level' not in household_columns:
             db.session.execute(text("ALTER TABLE household ADD COLUMN default_task_energy_level VARCHAR(20) DEFAULT 'Low'"))
+        if 'font_preference' not in user_columns:
+            db.session.execute(text("ALTER TABLE user ADD COLUMN font_preference VARCHAR(20) NOT NULL DEFAULT 'default'"))
 
         db.session.execute(text("UPDATE household SET default_task_context = 'General' WHERE default_task_context IS NULL"))
         db.session.execute(text('UPDATE household SET default_task_time_estimate = 15 WHERE default_task_time_estimate IS NULL'))
@@ -3763,12 +3769,16 @@ def manage_users():
 @app.route('/users/add', methods=['POST'])
 def add_user():
     hid = session.get('household_id')
+    font_preference = request.form.get('font_preference', 'default')
+    if font_preference not in ('default', 'opendyslexic'):
+        font_preference = 'default'
     new_user = User(
         household_id=hid,
         name=request.form.get('name'),
         weekday_capacity_points=int(request.form.get('weekday') or 20),
         weekend_capacity_points=int(request.form.get('weekend') or 30),
-        role='member'
+        role='member',
+        font_preference=font_preference
     )
     db.session.add(new_user)
     db.session.commit()
@@ -3784,6 +3794,8 @@ def edit_user(id):
         u.name = request.form.get('name')
         u.weekday_capacity_points = int(request.form.get('weekday') or 20)
         u.weekend_capacity_points = int(request.form.get('weekend') or 30)
+        font_preference = request.form.get('font_preference', u.font_preference or 'default')
+        u.font_preference = font_preference if font_preference in ('default', 'opendyslexic') else 'default'
         db.session.commit()
         log_activity(session.get('user_id'), 'edit_user', f"Updated member details for: {old_name}")
         flash(f"Updated user: {u.name}", "success")
