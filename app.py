@@ -1,6 +1,7 @@
 import calendar
 import os
 import json
+import random
 from datetime import datetime, date, timedelta
 from flask import Flask, request, redirect, url_for, session, flash, render_template, jsonify, send_from_directory
 from flask_apscheduler import APScheduler
@@ -120,6 +121,69 @@ PUSH_REMINDER_DEFAULTS = {
     'push_reminder_title': 'Tasks Today',
     'push_reminder_body': 'You have {count} task(s) scheduled for today.'
 }
+
+INSPIRATIONAL_QUOTE_DEFAULTS = {
+    'inspirational_quotes_enabled': 'false',
+    'inspirational_quotes_interval': '30',
+    'inspirational_quotes_mode': 'random',
+}
+
+def get_inspirational_quote_settings():
+    result = {}
+    for key, default in INSPIRATIONAL_QUOTE_DEFAULTS.items():
+        setting = db.session.get(Setting, key)
+        result[key] = setting.value if setting and setting.value else default
+    result['inspirational_quotes_enabled'] = result['inspirational_quotes_enabled'] == 'true'
+    try:
+        result['inspirational_quotes_interval'] = max(5, min(3600, int(result['inspirational_quotes_interval'])))
+    except (TypeError, ValueError):
+        result['inspirational_quotes_interval'] = 30
+    if result['inspirational_quotes_mode'] not in ('random', 'next'):
+        result['inspirational_quotes_mode'] = 'random'
+    return result
+
+def select_inspirational_quote(household_id):
+    quotes = InspirationalQuote.query.filter_by(household_id=household_id).order_by(
+        InspirationalQuote.sort_order.asc(),
+        InspirationalQuote.id.asc()
+    ).all()
+    if not quotes:
+        return None
+
+    settings = get_inspirational_quote_settings()
+    if settings['inspirational_quotes_mode'] == 'next':
+        last_setting = db.session.get(Setting, 'inspirational_quotes_last_id')
+        try:
+            last_id = int(last_setting.value) if last_setting else None
+        except (TypeError, ValueError):
+            last_id = None
+
+        quote = next((item for item in quotes if item.id > (last_id or 0)), quotes[0])
+        last_setting = last_setting or Setting(key='inspirational_quotes_last_id')
+        last_setting.value = str(quote.id)
+        db.session.add(last_setting)
+        db.session.commit()
+        return quote
+
+    history_setting = db.session.get(Setting, 'inspirational_quotes_random_history')
+    try:
+        history = json.loads(history_setting.value) if history_setting and history_setting.value else []
+    except (TypeError, ValueError, json.JSONDecodeError):
+        history = []
+    history = [quote_id for quote_id in history if isinstance(quote_id, int)]
+
+    available = [quote for quote in quotes if quote.id not in history]
+    if not available:
+        history = []
+        available = quotes
+
+    quote = random.choice(available)
+    history.append(quote.id)
+    history_setting = history_setting or Setting(key='inspirational_quotes_random_history')
+    history_setting.value = json.dumps(history)
+    db.session.add(history_setting)
+    db.session.commit()
+    return quote
 
 def get_push_reminder_settings():
     """Reads the configurable daily task-reminder push settings, falling back to defaults."""
@@ -547,6 +611,13 @@ class Setting(db.Model):
     key = db.Column(db.String(50), primary_key=True)
     value = db.Column(db.String(255), nullable=False)
 
+class InspirationalQuote(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    household_id = db.Column(db.Integer, db.ForeignKey('household.id'), nullable=False)
+    text = db.Column(db.String(500), nullable=False)
+    sort_order = db.Column(db.Integer, default=0, nullable=False)
+    created_at = db.Column(db.DateTime, default=get_local_now)
+
 def slugify(text):
     # Simple slugify suitable for filenames
     text = (text or '').lower()
@@ -694,6 +765,7 @@ def inject_global_data():
         ready_staleness_days = int(ready_staleness_days_setting.value) if ready_staleness_days_setting else 2
     except (ValueError, AttributeError):
         ready_staleness_days = 2
+    inspirational_quotes = get_inspirational_quote_settings()
     task_defaults = get_task_defaults(hid)
 
     all_projects = Project.query.filter_by(household_id=hid, status='active', is_deleted=False).order_by(Project.name).all() if hid else []
@@ -807,6 +879,7 @@ def inject_global_data():
         show_feature_descriptions=show_feature_descriptions,
         ready_staleness_enabled=ready_staleness_enabled,
         ready_staleness_days=ready_staleness_days,
+        inspirational_quotes=inspirational_quotes,
         page_intro=page_intro,
         build_timestamp=BUILD_TIMESTAMP,
         vapid_public_key=app.config.get('VAPID_PUBLIC_KEY')
@@ -2464,6 +2537,10 @@ def dashboard(): # User's summary with today's actions from the log
 @app.route('/settings', methods=['GET', 'POST'])
 def settings_view():
     hid = session.get('household_id')
+    current_user = db.session.get(User, session.get('user_id'))
+    if not current_user or current_user.role != 'admin':
+        flash('Administrator access is required.', 'danger')
+        return redirect(url_for('dashboard'))
     
     if request.method == 'POST':
         form_name = request.form.get('form_name')
@@ -2495,6 +2572,36 @@ def settings_view():
             db.session.add(setting)
             db.session.commit()
             flash('Feature descriptions updated.', 'success')
+            return redirect(url_for('settings_view'))
+        if form_name == 'inspirational_quotes':
+            mode = request.form.get('inspirational_quotes_mode', 'random')
+            if mode not in ('random', 'next'):
+                mode = 'random'
+            try:
+                interval = max(5, min(3600, int(request.form.get('inspirational_quotes_interval', 30))))
+            except (TypeError, ValueError):
+                interval = 30
+            values = {
+                'inspirational_quotes_enabled': 'true' if 'inspirational_quotes_enabled' in request.form else 'false',
+                'inspirational_quotes_interval': str(interval),
+                'inspirational_quotes_mode': mode,
+            }
+            for key, value in values.items():
+                setting = db.session.get(Setting, key) or Setting(key=key)
+                setting.value = value
+                db.session.add(setting)
+            history_setting = db.session.get(Setting, 'inspirational_quotes_random_history')
+            if history_setting:
+                history_setting.value = '[]'
+            else:
+                db.session.add(Setting(key='inspirational_quotes_random_history', value='[]'))
+            last_setting = db.session.get(Setting, 'inspirational_quotes_last_id')
+            if last_setting:
+                last_setting.value = '0'
+            else:
+                db.session.add(Setting(key='inspirational_quotes_last_id', value='0'))
+            db.session.commit()
+            flash('Inspirational quote settings updated.', 'success')
             return redirect(url_for('settings_view'))
         if form_name == 'task_defaults':
             household = db.session.get(Household, hid)
@@ -2665,7 +2772,106 @@ def settings_view():
                            total_storage_bytes=total_storage_bytes,
                            total_storage=total_storage,
                            overview=overview,
-                           push_reminder=get_push_reminder_settings())
+                           push_reminder=get_push_reminder_settings(),
+                           inspirational_quotes_list=InspirationalQuote.query.filter_by(household_id=hid).order_by(InspirationalQuote.sort_order.asc(), InspirationalQuote.id.asc()).all() if hid else [])
+
+@app.route('/api/inspirational-quote')
+def inspirational_quote_api():
+    hid = session.get('household_id')
+    settings = get_inspirational_quote_settings()
+    if not settings['inspirational_quotes_enabled'] or not hid:
+        return jsonify({'enabled': False, 'text': None})
+    quote = select_inspirational_quote(hid)
+    if not quote:
+        return jsonify({'enabled': True, 'text': None})
+    return jsonify({
+        'enabled': True,
+        'text': quote.text,
+        'interval': settings['inspirational_quotes_interval']
+    })
+
+@app.route('/settings/inspirational-quotes/add', methods=['POST'])
+def add_inspirational_quote():
+    current_user = db.session.get(User, session.get('user_id'))
+    if not current_user or current_user.role != 'admin':
+        flash('Administrator access is required.', 'danger')
+        return redirect(url_for('dashboard'))
+    hid = session.get('household_id')
+    text = (request.form.get('text') or '').strip()
+    if not hid or not text:
+        flash('Enter a quote before saving.', 'danger')
+        return redirect(url_for('settings_view'))
+    if len(text) > 500:
+        flash('Quotes must be 500 characters or fewer.', 'danger')
+        return redirect(url_for('settings_view'))
+    last_quote = InspirationalQuote.query.filter_by(household_id=hid).order_by(InspirationalQuote.sort_order.desc()).first()
+    sort_order = (last_quote.sort_order + 1) if last_quote else 0
+    db.session.add(InspirationalQuote(household_id=hid, text=text, sort_order=sort_order))
+    db.session.commit()
+    flash('Inspirational quote added.', 'success')
+    return redirect(url_for('settings_view'))
+
+@app.route('/settings/inspirational-quotes/<int:id>/edit', methods=['POST'])
+def edit_inspirational_quote(id):
+    current_user = db.session.get(User, session.get('user_id'))
+    if not current_user or current_user.role != 'admin':
+        flash('Administrator access is required.', 'danger')
+        return redirect(url_for('dashboard'))
+    hid = session.get('household_id')
+    quote = db.session.get(InspirationalQuote, id)
+    if not quote or quote.household_id != hid:
+        flash('Quote not found.', 'danger')
+        return redirect(url_for('settings_view'))
+    text = (request.form.get('text') or '').strip()
+    if not text:
+        flash('Quote text cannot be empty.', 'danger')
+        return redirect(url_for('settings_view'))
+    if len(text) > 500:
+        flash('Quotes must be 500 characters or fewer.', 'danger')
+        return redirect(url_for('settings_view'))
+    quote.text = text
+    db.session.commit()
+    flash('Inspirational quote updated.', 'success')
+    return redirect(url_for('settings_view'))
+
+@app.route('/settings/inspirational-quotes/<int:id>/move', methods=['POST'])
+def move_inspirational_quote(id):
+    current_user = db.session.get(User, session.get('user_id'))
+    if not current_user or current_user.role != 'admin':
+        flash('Administrator access is required.', 'danger')
+        return redirect(url_for('dashboard'))
+    hid = session.get('household_id')
+    quote = db.session.get(InspirationalQuote, id)
+    if not quote or quote.household_id != hid:
+        flash('Quote not found.', 'danger')
+        return redirect(url_for('settings_view'))
+    direction = request.form.get('direction')
+    quotes = InspirationalQuote.query.filter_by(household_id=hid).order_by(
+        InspirationalQuote.sort_order.asc(),
+        InspirationalQuote.id.asc()
+    ).all()
+    index = next((i for i, item in enumerate(quotes) if item.id == quote.id), None)
+    swap_index = index - 1 if direction == 'up' else index + 1 if direction == 'down' else None
+    if index is not None and swap_index is not None and 0 <= swap_index < len(quotes):
+        quotes[index].sort_order, quotes[swap_index].sort_order = quotes[swap_index].sort_order, quotes[index].sort_order
+        db.session.commit()
+    return redirect(url_for('settings_view'))
+
+@app.route('/settings/inspirational-quotes/<int:id>/delete', methods=['POST'])
+def delete_inspirational_quote(id):
+    current_user = db.session.get(User, session.get('user_id'))
+    if not current_user or current_user.role != 'admin':
+        flash('Administrator access is required.', 'danger')
+        return redirect(url_for('dashboard'))
+    hid = session.get('household_id')
+    quote = db.session.get(InspirationalQuote, id)
+    if not quote or quote.household_id != hid:
+        flash('Quote not found.', 'danger')
+        return redirect(url_for('settings_view'))
+    db.session.delete(quote)
+    db.session.commit()
+    flash('Inspirational quote deleted.', 'success')
+    return redirect(url_for('settings_view'))
 
 @app.route('/leaderboard')
 def leaderboard():

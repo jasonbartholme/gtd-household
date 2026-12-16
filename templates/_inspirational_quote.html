@@ -1,0 +1,43 @@
+{% if inspirational_quotes.inspirational_quotes_enabled %}
+<section class="card border-warning mb-4" id="inspirational-quote-card" aria-live="polite">
+    <div class="card-body py-3 text-center">
+        <i class="bi bi-stars text-warning me-2" aria-hidden="true"></i>
+        <span id="inspirational-quote-text" class="fst-italic"></span>
+    </div>
+</section>
+<script>
+    (function () {
+        const card = document.getElementById('inspirational-quote-card');
+        const text = document.getElementById('inspirational-quote-text');
+        let timer = null;
+
+        async function rotateQuote() {
+            try {
+                const response = await fetch('{{ url_for("inspirational_quote_api") }}', {
+                    headers: { 'Accept': 'application/json' },
+                    cache: 'no-store'
+                });
+                const data = await response.json();
+                if (!data.enabled) {
+                    card.hidden = true;
+                    return;
+                }
+                if (data.text) {
+                    text.textContent = data.text;
+                    card.hidden = false;
+                } else {
+                    card.hidden = true;
+                }
+                if (timer) {
+                    clearTimeout(timer);
+                }
+                timer = setTimeout(rotateQuote, (data.interval || 30) * 1000);
+            } catch (error) {
+                card.hidden = true;
+            }
+        }
+
+        rotateQuote();
+    })();
+</script>
+{% endif %}
