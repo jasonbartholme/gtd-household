@@ -1937,6 +1937,7 @@ def edit_image(id):
 def inbox():
     hid = session.get('household_id')
     user_id = session.get('user_id')
+    inbox_items = InboxItem.query.filter_by(household_id=hid, processed_at=None).order_by(InboxItem.created_at.asc()).all()
     assigned_tasks = ActionItem.query.filter(
         ActionItem.household_id == hid,
         ActionItem.is_deleted == False,
@@ -1965,7 +1966,8 @@ def inbox():
     return render_template('inbox.html',
                            assigned_tasks=assigned_tasks,
                            project_tasks=project_tasks,
-                           non_project_context_groups=sorted_context_groups)
+                           non_project_context_groups=sorted_context_groups,
+                           inbox_items=inbox_items)
 
 @app.route('/inbox/add', methods=['POST'])
 def add_inbox():
@@ -1996,46 +1998,129 @@ def add_inbox_bulk():
 @app.route('/inbox/process/<int:item_id>', methods=['POST'])
 def process_inbox(item_id):
     inbox_item = db.session.get(InboxItem, item_id)
-    due_date_str = request.form.get('due_date')
-    due_date = datetime.strptime(due_date_str, '%Y-%m-%d') if due_date_str else None
+    if not inbox_item or inbox_item.household_id != session.get('household_id'):
+        flash('Inbox item not found.', 'danger')
+        return redirect(url_for('inbox'))
 
-    interval = request.form.get('recur_interval')
-    is_recurring = bool(interval and int(interval) > 0)
+    hid = session['household_id']
+    disposition = request.form.get('disposition', 'action')
+    title = (request.form.get('title') or inbox_item.title).strip()
+    description = (request.form.get('description') or inbox_item.note or '').strip() or None
 
-    project_id = request.form.get('project_id')
-    project_id = int(project_id) if project_id else None
-    phase_id = request.form.get('phase_id')
-    phase_id = int(phase_id) if phase_id else None
-    status = request.form.get('status', 'icebox')
+    if disposition == 'trash':
+        inbox_item.processed_at = get_local_now()
+        db.session.commit()
+        flash(f"Trashed '{inbox_item.title}'.", 'success')
+    elif disposition == 'reference':
+        page = WikiPage(
+            household_id=hid,
+            title=title,
+            category='Reference',
+            content=description
+        )
+        db.session.add(page)
+        inbox_item.processed_at = get_local_now()
+        db.session.commit()
+        flash(f"Saved '{title}' as a reference.", 'success')
+    elif disposition == 'someday':
+        try:
+            complexity = max(1, min(8, int(request.form.get('complexity_fib') or 1)))
+        except (TypeError, ValueError):
+            complexity = 1
+        action = ActionItem(
+            household_id=hid,
+            title=title,
+            description=description,
+            context=format_context(request.form.get('context')),
+            status='someday',
+            owner_user_id=session['user_id'],
+            item_type=request.form.get('item_type') or 'task',
+            complexity_fib=complexity
+        )
+        db.session.add(action)
+        inbox_item.processed_at = get_local_now()
+        db.session.commit()
+        flash(f"Moved '{title}' to Someday/Maybe.", 'success')
+    else:
+        due_date_str = request.form.get('due_date')
+        try:
+            due_date = datetime.strptime(due_date_str, '%Y-%m-%d') if due_date_str else None
+        except (TypeError, ValueError):
+            flash('Enter a valid deadline date.', 'danger')
+            return redirect(url_for('inbox'))
 
-    sort_order = 0
-    if project_id:
-        base_phase_id = phase_id or get_default_project_phase(project_id).id if get_default_project_phase(project_id) else None
-        highest = ActionItem.query.filter_by(project_id=project_id, phase_id=base_phase_id).order_by(ActionItem.sort_order.desc()).first() if base_phase_id else ActionItem.query.filter_by(project_id=project_id).order_by(ActionItem.sort_order.desc()).first()
-        sort_order = (highest.sort_order + 1) if highest else 0
+        project_id = request.form.get('project_id')
+        project_id = int(project_id) if project_id else None
+        project_type = request.form.get('project_type', 'single')
+        if project_type == 'project':
+            project_name = (request.form.get('project_name') or '').strip()
+            existing_project_id = request.form.get('existing_project_id')
+            if existing_project_id:
+                project_id = int(existing_project_id)
+            elif project_name:
+                project = Project(
+                    household_id=hid,
+                    name=project_name,
+                    description=(request.form.get('desired_outcome') or '').strip() or None,
+                    status='active'
+                )
+                db.session.add(project)
+                db.session.flush()
+                project_id = project.id
+            else:
+                flash('Choose an existing project or enter a new project name.', 'danger')
+                return redirect(url_for('inbox'))
 
-    action = ActionItem(
-        household_id=session['household_id'],
-        title=request.form.get('title'),
-        description=(request.form.get('description') or '').strip() or None,
-        sort_order=sort_order,
-        item_type=request.form.get('item_type'),
-        time_estimate=int(request.form.get('time_estimate')) if request.form.get('time_estimate') else None,
-        energy_level=request.form.get('energy_level'),
-        complexity_fib=int(request.form.get('complexity_fib')),
-        context=format_context(request.form.get('context')),
-        project_id=int(project_id) if project_id else None,
-        phase_id=phase_id or (get_default_project_phase(project_id).id if project_id and get_default_project_phase(project_id) else None),
-        status=status,
-        owner_user_id=session['user_id'],
-        due_date=due_date,
-        is_recurring=is_recurring,
-        recur_interval=int(interval) if is_recurring else 1,
-        recur_unit=request.form.get('recur_unit') if is_recurring else 'days'
-    )
-    db.session.add(action)
-    inbox_item.processed_at = get_local_now()
-    db.session.commit()
+        if project_id:
+            project = db.session.get(Project, project_id)
+            if not project or project.household_id != hid or project.is_deleted:
+                flash('Selected project is not available.', 'danger')
+                return redirect(url_for('inbox'))
+
+        phase_id = request.form.get('phase_id')
+        phase_id = int(phase_id) if phase_id else None
+        status = request.form.get('status', 'icebox')
+        if status not in ('icebox', 'ready', 'in_progress', 'blocked', 'waiting'):
+            status = 'icebox'
+
+        sort_order = 0
+        if project_id:
+            base_phase_id = phase_id or (get_default_project_phase(project_id).id if get_default_project_phase(project_id) else None)
+            highest = ActionItem.query.filter_by(project_id=project_id, phase_id=base_phase_id).order_by(ActionItem.sort_order.desc()).first() if base_phase_id else ActionItem.query.filter_by(project_id=project_id).order_by(ActionItem.sort_order.desc()).first()
+            sort_order = (highest.sort_order + 1) if highest else 0
+
+        try:
+            time_estimate = int(request.form.get('time_estimate')) if request.form.get('time_estimate') else None
+        except (TypeError, ValueError):
+            time_estimate = None
+
+        try:
+            complexity = max(1, min(8, int(request.form.get('complexity_fib') or 1)))
+        except (TypeError, ValueError):
+            complexity = 1
+
+        action = ActionItem(
+            household_id=hid,
+            title=title,
+            description=description,
+            sort_order=sort_order,
+            item_type=request.form.get('item_type') or 'task',
+            time_estimate=time_estimate,
+            energy_level=request.form.get('energy_level') or None,
+            complexity_fib=complexity,
+            context=format_context(request.form.get('context')),
+            project_id=project_id,
+            phase_id=phase_id or (get_default_project_phase(project_id).id if project_id and get_default_project_phase(project_id) else None),
+            status=status,
+            owner_user_id=session['user_id'],
+            due_date=due_date
+        )
+        db.session.add(action)
+        db.session.flush()
+        inbox_item.converted_action_id = action.id
+        inbox_item.processed_at = get_local_now()
+        db.session.commit()
+        flash(f"Processed '{title}'.", 'success')
 
     submit_action = request.form.get('submit_action')
 

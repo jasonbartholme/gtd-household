@@ -134,89 +134,171 @@
 
 <!-- Modals for each item -->
 {% for item in inbox_items %}
-<div class="modal fade" id="processModal-{{ item.id }}" tabindex="-1">
-    <div class="modal-dialog modal-lg">
+<div class="modal fade gtd-wizard" id="processModal-{{ item.id }}" tabindex="-1" data-wizard>
+    <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content">
-            <form action="{{ url_for('process_inbox', item_id=item.id) }}" method="POST">
+            <form action="{{ url_for('process_inbox', item_id=item.id) }}" method="POST" data-gtd-wizard-form>
                 <div class="modal-header">
-                    <h5 class="modal-title">Clarifying: {{ item.title }}</h5>
+                    <div>
+                        <div class="small text-uppercase text-muted">GTD Clarify</div>
+                        <h5 class="modal-title">{{ item.title }}</h5>
+                    </div>
                     <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                 </div>
                 <div class="modal-body">
-                    <div class="row">
-                        <div class="col-md-6 mb-3">
+                    <div class="progress mb-4" role="progressbar" aria-label="Wizard progress">
+                        <div class="progress-bar" data-wizard-progress style="width: 25%"></div>
+                    </div>
+
+                    <section data-wizard-step data-step-name="Capture" class="wizard-step">
+                        <h6 class="text-info">1. Capture & Clarify</h6>
+                        <p class="text-muted">Is this the clearest, most accurate title for the thing you captured?</p>
+                        <div class="mb-3">
                             <label class="form-label">Title</label>
                             <input type="text" name="title" class="form-control" value="{{ item.title }}" required>
                         </div>
-                        <div class="col-md-6 mb-3">
-                            <label class="form-label">Project</label>
-                            <select name="project_id" class="form-select">
-                                <option value="">None</option>
-                                {% for proj in all_projects %}
-                                <option value="{{ proj.id }}">{{ proj.name }}</option>
-                                {% endfor %}
-                            </select>
+                        <div class="mb-3">
+                            <label class="form-label">Notes</label>
+                            <textarea name="description" class="form-control" rows="3">{{ item.note or '' }}</textarea>
                         </div>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">Description / Notes</label>
-                        <textarea name="description" class="form-control" rows="4">{{ item.note or '' }}</textarea>
-                    </div>
-                    <div class="row">
-                        <div class="col-md-4 mb-3">
-                            <label class="form-label">Status</label>
-                            <select name="status" class="form-select">
-                                <option value="icebox" selected>Icebox</option>
-                                <option value="ready">Ready</option>
-                                <option value="someday">Someday/Maybe</option>
-                            </select>
+                    </section>
+
+                    <section data-wizard-step data-step-name="Actionable" class="wizard-step d-none">
+                        <h6 class="text-info">2. Is it actionable?</h6>
+                        <p class="text-muted">Does this require you to take action, or can it be removed from active work?</p>
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <input class="btn-check" type="radio" name="disposition" id="actionable-yes-{{ item.id }}" value="action" checked>
+                                <label class="btn btn-outline-primary w-100 py-3" for="actionable-yes-{{ item.id }}"><strong>Yes</strong><br><small>It needs a next action</small></label>
+                            </div>
+                            <div class="col-md-6">
+                                <input class="btn-check" type="radio" name="disposition" id="actionable-no-{{ item.id }}" value="non_action">
+                                <label class="btn btn-outline-secondary w-100 py-3" for="actionable-no-{{ item.id }}"><strong>No</strong><br><small>Trash, reference, or someday</small></label>
+                            </div>
                         </div>
-                        <div class="col-md-4 mb-3">
-                            <label class="form-label">Type</label>
-                            <select name="item_type" class="form-select">
-                                <option value="task" selected>Task</option>
-                                <option value="chore">Chore</option>
-                                <option value="errand">Errand</option>
-                            </select>
+                    </section>
+
+                    <section data-wizard-step data-step-name="Outcome" class="wizard-step d-none" data-action-only>
+                        <h6 class="text-info">3. Define the outcome</h6>
+                        <p class="text-muted">Does this require one next action or a project with multiple actions?</p>
+                        <div class="row g-3 mb-3">
+                            <div class="col-md-6">
+                                <input class="btn-check" type="radio" name="project_type" id="single-{{ item.id }}" value="single" checked>
+                                <label class="btn btn-outline-primary w-100 py-3" for="single-{{ item.id }}"><strong>Single action</strong><br><small>One clear next action</small></label>
+                            </div>
+                            <div class="col-md-6">
+                                <input class="btn-check" type="radio" name="project_type" id="project-{{ item.id }}" value="project">
+                                <label class="btn btn-outline-primary w-100 py-3" for="project-{{ item.id }}"><strong>Project</strong><br><small>Multiple actions to reach an outcome</small></label>
+                            </div>
                         </div>
-                        <div class="col-md-4 mb-3">
-                            <label class="form-label">Complexity</label>
-                            <select name="complexity_fib" class="form-select">
-                                <option value="1">1</option>
-                                <option value="2">2</option>
-                                <option value="3">3</option>
-                                <option value="5">5</option>
-                                <option value="8">8</option>
-                            </select>
+                        <div class="project-fields d-none">
+                            <div class="mb-3">
+                                <label class="form-label">Existing project</label>
+                                <select name="existing_project_id" class="form-select">
+                                    <option value="">Create a new project</option>
+                                    {% for proj in all_projects %}
+                                    <option value="{{ proj.id }}">{{ proj.name }}</option>
+                                    {% endfor %}
+                                </select>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">New project name</label>
+                                <input type="text" name="project_name" class="form-control" placeholder="Outcome to complete">
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label">Desired outcome</label>
+                                <textarea name="desired_outcome" class="form-control" rows="2" placeholder="What will be true when this project is complete?"></textarea>
+                            </div>
                         </div>
-                    </div>
-                     <div class="mb-3">
-                        <label class="form-label">Context</label>
-                        <input type="text" name="context" class="form-control" value="{{ item.context or '' }}">
-                    </div>
-                </div>
-                <div class="row">
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Time Estimate (minutes)</label>
-                        <input type="number" name="time_estimate" class="form-control" value="{{ task_defaults.time_estimate }}">
-                    </div>
-                    <div class="col-md-6 mb-3">
-                        <label class="form-label">Energy Level</label>
-                        <select name="energy_level" class="form-select">
-                            <option value="">None</option>
-                            <option value="Low" {% if task_defaults.energy_level == 'Low' %}selected{% endif %}>Low</option>
-                            <option value="Medium" {% if task_defaults.energy_level == 'Medium' %}selected{% endif %}>Medium</option>
-                            <option value="High" {% if task_defaults.energy_level == 'High' %}selected{% endif %}>High</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="mb-3">
-                    <label class="form-label">Due Date</label>
-                    <input type="date" name="due_date" class="form-control" value="{{ task_defaults.due_date }}">
+                    </section>
+
+                    <section data-wizard-step data-step-name="Non-action" class="wizard-step d-none" data-no-action>
+                        <h6 class="text-info">3. What should happen to it?</h6>
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <input class="btn-check" type="radio" name="no_action_disposition" id="trash-{{ item.id }}" value="trash" checked>
+                                <label class="btn btn-outline-danger w-100 py-3" for="trash-{{ item.id }}"><strong>Trash</strong><br><small>Discard it</small></label>
+                            </div>
+                            <div class="col-md-4">
+                                <input class="btn-check" type="radio" name="no_action_disposition" id="reference-{{ item.id }}" value="reference">
+                                <label class="btn btn-outline-info w-100 py-3" for="reference-{{ item.id }}"><strong>Reference</strong><br><small>Save to Wiki</small></label>
+                            </div>
+                            <div class="col-md-4">
+                                <input class="btn-check" type="radio" name="no_action_disposition" id="someday-{{ item.id }}" value="someday">
+                                <label class="btn btn-outline-warning w-100 py-3" for="someday-{{ item.id }}"><strong>Someday</strong><br><small>Revisit later</small></label>
+                            </div>
+                        </div>
+                        <div class="mt-3" data-someday-context>
+                            <label class="form-label">Context</label>
+                            <input type="text" name="context" class="form-control" value="{{ item.context or '' }}">
+                        </div>
+                    </section>
+
+                    <section data-wizard-step data-step-name="Organize" class="wizard-step d-none" data-action-only>
+                        <h6 class="text-info">4. Organize the next action</h6>
+                        <p class="text-muted">Use the calendar only for date-specific commitments or deadlines.</p>
+                        <div class="row g-3">
+                            <div class="col-md-4">
+                                <label class="form-label">Status</label>
+                                <select name="status" class="form-select">
+                                    <option value="icebox">Icebox</option>
+                                    <option value="ready" selected>Ready</option>
+                                    <option value="in_progress">In Progress</option>
+                                    <option value="waiting">Waiting</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Action type</label>
+                                <select name="item_type" class="form-select">
+                                    <option value="task">Task</option>
+                                    <option value="chore">Chore</option>
+                                    <option value="errand">Errand</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Complexity</label>
+                                <select name="complexity_fib" class="form-select">
+                                    <option value="1">1</option>
+                                    <option value="2">2</option>
+                                    <option value="3">3</option>
+                                    <option value="5">5</option>
+                                    <option value="8">8</option>
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Context</label>
+                                <input type="text" name="context" class="form-control" value="{{ item.context or '' }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Time Estimate</label>
+                                <input type="number" min="0" name="time_estimate" class="form-control" value="{{ task_defaults.time_estimate }}">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">Energy</label>
+                                <select name="energy_level" class="form-select">
+                                    <option value="">None</option>
+                                    <option value="Low" {% if task_defaults.energy_level == 'Low' %}selected{% endif %}>Low</option>
+                                    <option value="Medium" {% if task_defaults.energy_level == 'Medium' %}selected{% endif %}>Medium</option>
+                                    <option value="High" {% if task_defaults.energy_level == 'High' %}selected{% endif %}>High</option>
+                                </select>
+                            </div>
+                            <div class="col-md-12">
+                                <label class="form-label">Date-specific deadline or appointment</label>
+                                <input type="date" name="due_date" class="form-control">
+                            </div>
+                        </div>
+                    </section>
+
+                    <section data-wizard-step data-step-name="Review" class="wizard-step d-none">
+                        <h6 class="text-info">5. Review & Engage</h6>
+                        <p class="text-muted" data-wizard-summary>Choose Save & Next to process this item.</p>
+                    </section>
                 </div>
                 <div class="modal-footer">
-                    <button type="submit" name="submit_action" value="save_close" class="btn btn-secondary">Save & Close</button>
-                    <button type="submit" name="submit_action" value="save_next" class="btn btn-primary">Save & Next</button>
+                    <button type="button" class="btn btn-secondary" data-wizard-back disabled>Back</button>
+                    <button type="button" class="btn btn-primary" data-wizard-next>Next</button>
+                    <button type="submit" name="submit_action" value="save_close" class="btn btn-secondary d-none" data-wizard-submit>Save & Close</button>
+                    <button type="submit" name="submit_action" value="save_next" class="btn btn-primary d-none" data-wizard-submit>Save & Next</button>
                 </div>
             </form>
         </div>
@@ -226,6 +308,133 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('[data-gtd-wizard-form]').forEach(function (form) {
+        const modal = form.closest('[data-wizard]');
+        const steps = Array.from(modal.querySelectorAll('[data-wizard-step]'));
+        const backButton = form.querySelector('[data-wizard-back]');
+        const nextButton = form.querySelector('[data-wizard-next]');
+        const submitButtons = Array.from(form.querySelectorAll('[data-wizard-submit]'));
+        const progress = form.querySelector('[data-wizard-progress]');
+        let currentIndex = 0;
+        let visibleSteps = [];
+
+        function isActionable() {
+            const selected = form.querySelector('input[name="disposition"]:checked');
+            return selected && selected.value === 'action';
+        }
+
+        function refreshVisibleSteps() {
+            visibleSteps = isActionable()
+                ? steps.filter(function (step) {
+                    return !step.hasAttribute('data-no-action');
+                })
+                : steps.filter(function (step) {
+                    return !step.hasAttribute('data-action-only');
+                });
+            if (currentIndex >= visibleSteps.length) {
+                currentIndex = visibleSteps.length - 1;
+            }
+            visibleSteps.forEach(function (step) {
+                step.classList.toggle('d-none', step !== visibleSteps[currentIndex]);
+            });
+            steps.forEach(function (step) {
+                if (visibleSteps.indexOf(step) === -1) {
+                    step.classList.add('d-none');
+                }
+            });
+            backButton.disabled = currentIndex === 0;
+            const finalStep = currentIndex === visibleSteps.length - 1;
+            nextButton.classList.toggle('d-none', finalStep);
+            submitButtons.forEach(function (button) {
+                button.classList.toggle('d-none', !finalStep);
+            });
+            progress.style.width = (((currentIndex + 1) / visibleSteps.length) * 100) + '%';
+            progress.setAttribute('aria-valuenow', String(currentIndex + 1));
+            progress.setAttribute('aria-valuemax', String(visibleSteps.length));
+
+            if (finalStep) {
+                updateSummary();
+            }
+        }
+
+        function updateSummary() {
+            const titleInput = form.querySelector('input[name="title"]');
+            const summary = form.querySelector('[data-wizard-summary]');
+            if (!summary) return;
+            if (isActionable()) {
+                const projectRadio = form.querySelector('input[name="project_type"]:checked');
+                const projectText = projectRadio && projectRadio.value === 'project' ? ' as a project' : ' as a single action';
+                const status = form.querySelector('select[name="status"]');
+                summary.textContent = 'Save "' + (titleInput ? titleInput.value : '') + '"' + projectText + ' in ' + (status ? status.options[status.selectedIndex].text : 'the active board') + '.';
+            } else {
+                const choice = form.querySelector('input[name="no_action_disposition"]:checked');
+                const labels = { trash: 'trash', reference: 'save as a reference in Wiki', someday: 'move to Someday/Maybe' };
+                summary.textContent = 'Save "' + (titleInput ? titleInput.value : '') + '" and ' + (choice ? labels[choice.value] : 'process it') + '.';
+            }
+        }
+
+        backButton.addEventListener('click', function () {
+            if (currentIndex > 0) {
+                currentIndex -= 1;
+                refreshVisibleSteps();
+            }
+        });
+
+        nextButton.addEventListener('click', function () {
+            const currentStep = visibleSteps[currentIndex];
+            if (currentStep && currentStep.hasAttribute('data-action-only') && currentStep.querySelector('input[name="project_type"]:checked')?.value === 'project') {
+                const existingProject = form.querySelector('select[name="existing_project_id"]');
+                const newProject = form.querySelector('input[name="project_name"]');
+                if (existingProject && newProject && !existingProject.value && !newProject.value.trim()) {
+                    newProject.reportValidity();
+                    newProject.setCustomValidity('Choose an existing project or enter a new project name.');
+                    newProject.reportValidity();
+                    newProject.setCustomValidity('');
+                    return;
+                }
+            }
+            const requiredFields = currentStep ? currentStep.querySelectorAll('[required]') : [];
+            for (const field of requiredFields) {
+                if (!field.checkValidity()) {
+                    field.reportValidity();
+                    return;
+                }
+            }
+            if (currentIndex < visibleSteps.length - 1) {
+                currentIndex += 1;
+                refreshVisibleSteps();
+            }
+        });
+
+        form.querySelectorAll('input[name="disposition"]').forEach(function (radio) {
+            radio.addEventListener('change', function () {
+                currentIndex = 0;
+                refreshVisibleSteps();
+            });
+        });
+
+        form.querySelectorAll('input[name="project_type"]').forEach(function (radio) {
+            radio.addEventListener('change', function () {
+                const projectFields = form.querySelector('.project-fields');
+                if (projectFields) {
+                    projectFields.classList.toggle('d-none', radio.value !== 'project');
+                }
+            });
+        });
+
+        form.addEventListener('submit', function () {
+            if (!isActionable()) {
+                const choice = form.querySelector('input[name="no_action_disposition"]:checked');
+                const dispositionInput = form.querySelector('input[name="disposition"]:checked');
+                if (choice && dispositionInput) {
+                    dispositionInput.value = choice.value;
+                }
+            }
+        });
+
+        refreshVisibleSteps();
+    });
+
     // Check for a 'next' URL parameter to auto-open a modal
     const urlParams = new URLSearchParams(window.location.search);
     const nextItemId = urlParams.get('next');

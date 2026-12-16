@@ -64,6 +64,7 @@ Key Features
 *   **Activity Dashboard:** Monitor recent household activity and today's completion count.
 *   **Multi-User Environment:** Support for multiple household members with configurable weekday and weekend capacity limits, per-user font preferences, and user switching from the navigation.
 *   **OpenDyslexic Font:** Each household member can choose the OpenDyslexic font instead of the default application font.
+*   **GTD Decision Wizard:** Process Inbox items through a structured Capture, Clarify, Organize, and Engage flow. Choose a single action or project, discard items, save references to Wiki, or move them to Someday/Maybe.
 
 ### Administration & Data Management
 
